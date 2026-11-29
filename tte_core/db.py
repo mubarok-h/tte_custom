@@ -143,6 +143,10 @@ def _ensure_letter_columns() -> None:
         )
     if "signer_ids" not in columns:
         statements.append("ALTER TABLE letter_requests ADD COLUMN signer_ids JSON")
+    if "custom_values" not in columns:
+        statements.append(
+            "ALTER TABLE letter_requests ADD COLUMN custom_values JSON"
+        )
     if not statements:
         return
     with engine.begin() as conn:

@@ -13,6 +13,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -337,6 +338,7 @@ class LetterRequest(Base):
         ForeignKey("signers.id"), nullable=True
     )
     signer_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    custom_values: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     document_id: Mapped[str | None] = mapped_column(
         ForeignKey("documents.id"), nullable=True, index=True
@@ -477,6 +479,31 @@ class LetterHead(Base):
     html_override: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+
+
+class LetterField(Base):
+    """Kolom isian tambahan untuk satu format surat."""
+
+    __tablename__ = "letter_fields"
+    __table_args__ = (
+        UniqueConstraint("template_id", "key", name="uq_letter_field_key"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    template_id: Mapped[str] = mapped_column(
+        ForeignKey("letter_templates.id"), index=True
+    )
+    key: Mapped[str] = mapped_column(String(48))
+    label: Mapped[str] = mapped_column(Text)
+    field_type: Mapped[str] = mapped_column(String(16), default="text")
+    required: Mapped[bool] = mapped_column(Boolean, default=False)
+    options: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    placeholder: Mapped[str | None] = mapped_column(Text, nullable=True)
+    help_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow
     )
 

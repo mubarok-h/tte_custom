@@ -16,6 +16,7 @@ from ..audit import append_event
 from ..branding import load_branding
 from ..config import get_settings
 from ..db import get_db
+from ..letter_fields import fields_for, validate_values
 from ..models import (
     Document,
     Faculty,
@@ -183,10 +184,26 @@ def _form_context(
     settings = get_settings()
     master = _master_data(db)
     branding = load_branding(db)
+    custom_map = {}
+    for row in _templates_for(db, audience):
+        custom_map[row.letter_type] = [
+            {
+                "key": field.key,
+                "label": field.label,
+                "type": field.field_type,
+                "required": field.required,
+                "options": field.options or [],
+                "placeholder": field.placeholder or "",
+                "help": field.help_text or "",
+            }
+            for field in fields_for(db, row.id)
+        ]
+
     return {
         "request": request,
         "institution": branding.institution,
         "branding": branding,
+        "custom_fields_map": custom_map,
         "csrf": csrf_token(settings),
         "master_data": master,
         "master_json": master,
@@ -213,7 +230,7 @@ def request_form(
 
 
 @router.post("/permohonan", response_class=HTMLResponse)
-def request_submit(
+async def request_submit(
     request: Request,
     applicant_type: str = Form(default="mahasiswa"),
     applicant_name: str = Form(default=""),
@@ -328,6 +345,28 @@ def request_submit(
             status_code=400,
         )
 
+    fields = fields_for(db, template.id)
+    posted = await request.form()
+    raw_custom = {}
+    for field in fields:
+        value = str(posted.get(field.key, "") or "")
+        raw_custom[field.key] = value
+        form[field.key] = value
+    custom_values, custom_errors = validate_values(fields, raw_custom)
+    if custom_errors:
+        return templates.TemplateResponse(
+            request,
+            "permohonan.html",
+            _form_context(
+                request,
+                db,
+                form=form,
+                audience=audience,
+                error=" ".join(custom_errors),
+            ),
+            status_code=400,
+        )
+
     institution = db.get(Institution, institution_id) if institution_id else None
     faculty = db.get(Faculty, faculty_id) if faculty_id else None
     program = db.get(StudyProgram, program_id) if program_id else None
@@ -396,6 +435,7 @@ def request_submit(
         notes=notes.strip() or None,
         research_title=research_title.strip() or None,
         status="submitted",
+        custom_values=custom_values or None,
     )
     db.add(letter)
     db.flush()

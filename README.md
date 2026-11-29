@@ -357,6 +357,24 @@ Alur publik:
 - `/permohonan/status?q=<NIM atau nomor permohonan>` — lacak status dan riwayat.
 - `/permohonan/validasi?no=<nomor surat>` — validasi keaslian nomor surat.
 
+### Kolom isian tambahan per format surat
+
+Setiap format surat dapat memiliki kolom isian sendiri. Buka editor format →
+tab **Kolom Isian**, lalu tambahkan kolom:
+
+- Label, key keyword, tipe (`teks`, `teks panjang`, `tanggal`, `angka`, `email`,
+  `pilihan`), wajib/opsional, placeholder, petunjuk, dan urutan.
+- Key otomatis dibuat dari label, dapat diedit, dan tidak boleh bentrok dengan
+  keyword bawaan.
+- Maksimal 20 kolom per format.
+
+Kolom otomatis muncul di form publik saat jenis surat dipilih (bagian **Data
+Tambahan**) dan nilainya disimpan pada permohonan (`custom_values`). Keyword
+memakai aturan kapitalisasi yang sama, mis. `[Nomor_SK]`/`[nomor_sk]`.
+
+Admin dapat memperbaiki nilai sebelum surat disetujui/ditandatangani; setelah
+itu data terkunci. Jika PDF sudah dibuat, buat ulang PDF agar perubahan masuk.
+
 ### Permohonan untuk dosen
 
 Form `/permohonan` memiliki dua tab: **Mahasiswa** dan **Dosen**

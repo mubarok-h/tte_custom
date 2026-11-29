@@ -367,6 +367,17 @@ def build_context(
         "blok_ttd_3": signature_block_multi(letter, people, settings, 3, branding),
         "blok_ttd_4": signature_block_multi(letter, people, settings, 4, branding),
     }
+    # Kolom tambahan per format surat (nilai tersimpan pada permohonan).
+    for key, raw in (letter.custom_values or {}).items():
+        if not key:
+            continue
+        text = str(raw or "")
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+            try:
+                text = _format_tanggal(date.fromisoformat(text))
+            except ValueError:
+                pass
+        values[key] = text
     return values
 
 

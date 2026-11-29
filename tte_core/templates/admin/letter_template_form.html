@@ -16,6 +16,13 @@
   <a class="btn btn-outline-secondary" href="/admin/letter-templates">← Kembali</a>
 </div>
 
+{% if editing %}
+<ul class="nav nav-pills gap-2 mb-4">
+  <li class="nav-item"><a class="nav-link active" href="/admin/letter-templates/{{ editing.id }}">Format</a></li>
+  <li class="nav-item"><a class="nav-link" href="/admin/letter-templates/{{ editing.id }}/fields">Kolom Isian</a></li>
+</ul>
+{% endif %}
+
 <form method="post" action="/admin/letter-templates/save" id="template-form">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {% if editing %}<input type="hidden" name="template_id" value="{{ editing.id }}">{% endif %}
@@ -125,6 +132,18 @@
               </button>
             </div>
           </div>
+          {% if custom_fields %}
+          <div class="keyword-group">
+            <div class="keyword-group-title">Kolom tambahan</div>
+            <div class="keyword-chips">
+              {% for field in custom_fields %}
+              <button type="button" class="keyword-chip" data-keyword="{{ field.key }}" title="{{ field.label }}">
+                {{ field.label }}
+              </button>
+              {% endfor %}
+            </div>
+          </div>
+          {% endif %}
           <div class="keyword-group">
             <div class="keyword-group-title">Blok manual (teks tetap)</div>
             <div class="keyword-chips">

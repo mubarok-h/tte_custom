@@ -1,0 +1,158 @@
+{% extends "admin/base.html" %}
+{% block title %}Kolom Isian — {{ template.letter_type }}{% endblock %}
+{% block content %}
+<nav aria-label="breadcrumb" class="mb-2">
+  <ol class="breadcrumb mb-0">
+    <li class="breadcrumb-item"><a href="/admin/letter-templates">Format Surat</a></li>
+    <li class="breadcrumb-item active" aria-current="page">{{ template.letter_type }}</li>
+  </ol>
+</nav>
+
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-4">
+  <div>
+    <h4 class="page-title mb-1">Kolom Isian</h4>
+    <p class="page-subtitle mb-0">{{ template.letter_type }}</p>
+  </div>
+  <a class="btn btn-outline-secondary" href="/admin/letter-templates">← Kembali</a>
+</div>
+
+<ul class="nav nav-pills gap-2 mb-4">
+  <li class="nav-item">
+    <a class="nav-link" href="/admin/letter-templates/{{ template.id }}">Format</a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link active" href="/admin/letter-templates/{{ template.id }}/fields">Kolom Isian</a>
+  </li>
+</ul>
+
+<div class="row g-4">
+  <div class="col-12 col-xl-7">
+    <div class="card">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <h5 class="card-title mb-0">Daftar kolom</h5>
+        <span class="badge bg-label-primary">{{ fields|length }}/{{ max_fields }}</span>
+      </div>
+      {% if fields %}
+      <div class="table-responsive">
+        <table class="table table-hover mb-0">
+          <thead>
+            <tr><th>Urutan</th><th>Label / Key</th><th>Tipe</th><th>Wajib</th><th class="text-end">Aksi</th></tr>
+          </thead>
+          <tbody>
+            {% for field in fields %}
+            <tr>
+              <td class="small text-muted">{{ field.sort_order }}</td>
+              <td>
+                <div class="fw-semibold">{{ field.label }}</div>
+                <div class="small mono text-muted">[{{ field.key }}]</div>
+              </td>
+              <td class="small">{{ field_types.get(field.field_type, field.field_type) }}</td>
+              <td>
+                {% if field.required %}<span class="badge bg-label-success">Wajib</span>
+                {% else %}<span class="badge bg-label-secondary">Opsional</span>{% endif %}
+              </td>
+              <td class="text-end table-actions text-nowrap">
+                <a class="btn btn-sm btn-outline-primary"
+                   href="/admin/letter-templates/{{ template.id }}/fields?edit={{ field.id }}">Edit</a>
+                <form method="post" action="/admin/letter-templates/{{ template.id }}/fields/{{ field.id }}/delete"
+                      class="inline-form" onsubmit="return confirm('Hapus kolom {{ field.label }}?')">
+                  <input type="hidden" name="csrf" value="{{ csrf }}">
+                  <button class="btn btn-sm btn-outline-danger" type="submit">Hapus</button>
+                </form>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="empty-state"><i class="bx bx-list-plus"></i>Belum ada kolom tambahan.</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="col-12 col-xl-5">
+    <div class="card">
+      <div class="card-header">
+        <h5 class="card-title mb-0">{{ 'Edit kolom' if editing else 'Tambah kolom' }}</h5>
+      </div>
+      <div class="card-body">
+        <form method="post" action="/admin/letter-templates/{{ template.id }}/fields">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          {% if editing %}<input type="hidden" name="field_id" value="{{ editing.id }}">{% endif %}
+
+          <div class="mb-3">
+            <label class="form-label" for="field-label">Label</label>
+            <input id="field-label" name="label" class="form-control" required
+                   value="{{ editing.label if editing else '' }}" placeholder="Nomor SK">
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="field-key">Key keyword</label>
+            <input id="field-key" name="key" class="form-control mono"
+                   value="{{ editing.key if editing else '' }}" placeholder="nomor_sk">
+            <div class="form-text">Dipakai sebagai <span class="mono">[Nomor_SK]</span>. Kosongkan untuk dibuat otomatis dari label.</div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="field-type">Tipe kolom</label>
+            <select id="field-type" name="field_type" class="form-select">
+              {% for key, label in field_types.items() %}
+              <option value="{{ key }}" {{ 'selected' if editing and editing.field_type == key else '' }}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="mb-3" id="options-wrap" hidden>
+            <label class="form-label" for="field-options">Pilihan (satu per baris)</label>
+            <textarea id="field-options" name="options" class="form-control" rows="3"
+                      placeholder="Pilihan A&#10;Pilihan B">{% if editing and editing.options %}{{ editing.options | join('\n') }}{% endif %}</textarea>
+          </div>
+          <div class="row g-3">
+            <div class="col-6">
+              <label class="form-label" for="field-order">Urutan</label>
+              <input id="field-order" name="sort_order" type="number" class="form-control"
+                     value="{{ editing.sort_order if editing else (fields|length + 1) }}">
+            </div>
+            <div class="col-6 d-flex align-items-end">
+              <div class="form-check form-switch mb-2">
+                <input class="form-check-input" type="checkbox" id="field-required" name="required" value="1"
+                       {{ 'checked' if editing and editing.required else '' }}>
+                <label class="form-check-label" for="field-required">Wajib diisi</label>
+              </div>
+            </div>
+          </div>
+          <div class="mb-3 mt-3">
+            <label class="form-label" for="field-placeholder">Placeholder (opsional)</label>
+            <input id="field-placeholder" name="placeholder" class="form-control"
+                   value="{{ editing.placeholder or '' if editing else '' }}">
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="field-help">Petunjuk (opsional)</label>
+            <input id="field-help" name="help_text" class="form-control"
+                   value="{{ editing.help_text or '' if editing else '' }}">
+          </div>
+
+          <button class="btn btn-primary w-100" type="submit">
+            <i class="bx bx-save me-1"></i>Simpan kolom
+          </button>
+          {% if editing %}
+          <a class="btn btn-outline-secondary w-100 mt-2"
+             href="/admin/letter-templates/{{ template.id }}/fields">Batal edit</a>
+          {% endif %}
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const type = document.getElementById('field-type');
+  const wrap = document.getElementById('options-wrap');
+  if (!type || !wrap) return;
+  function sync() { wrap.hidden = type.value !== 'select'; }
+  type.addEventListener('change', sync);
+  sync();
+})();
+</script>
+{% endblock %}

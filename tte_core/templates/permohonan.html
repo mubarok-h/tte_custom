@@ -178,6 +178,48 @@
         </div>
       </div>
 
+      {% if custom_fields_map %}
+      <div class="form-section" id="custom-section" hidden>
+        <div class="form-section-head">
+          <span class="step-num">4</span>
+          <h2>Data Tambahan</h2>
+        </div>
+        <div class="form-grid" id="custom-fields">
+          {% for type_name, fields in custom_fields_map.items() %}
+            {% for field in fields %}
+            <div class="field {{ 'full' if field.type in ('textarea',) }}" data-letter-type="{{ type_name }}" hidden>
+              <label for="cf-{{ loop.index }}-{{ field.key }}">
+                {{ field.label }}{% if field.required %} <span aria-hidden="true">*</span>{% endif %}
+              </label>
+              {% set value = form.get(field.key, '') %}
+              {% if field.type == 'textarea' %}
+              <textarea id="cf-{{ loop.index }}-{{ field.key }}"
+                        name="{{ field.key }}" data-required="{{ '1' if field.required else '0' }}"
+                        placeholder="{{ field.placeholder }}">{{ value }}</textarea>
+              {% elif field.type == 'select' %}
+              <select id="cf-{{ loop.index }}-{{ field.key }}" name="{{ field.key }}"
+                      data-required="{{ '1' if field.required else '0' }}">
+                <option value="">— pilih —</option>
+                {% for option in field.options %}
+                <option value="{{ option }}" {{ 'selected' if value == option else '' }}>{{ option }}</option>
+                {% endfor %}
+              </select>
+              {% else %}
+              <input id="cf-{{ loop.index }}-{{ field.key }}" name="{{ field.key }}"
+                     type="{{ 'date' if field.type == 'date' else ('number' if field.type == 'number' else ('email' if field.type == 'email' else 'text')) }}"
+                     {% if field.type == 'number' %}step="any"{% endif %}
+                     data-required="{{ '1' if field.required else '0' }}"
+                     value="{{ value }}" placeholder="{{ field.placeholder }}">
+              {% endif %}
+              {% if field.help %}<div class="form-text">{{ field.help }}</div>{% endif %}
+            </div>
+            {% endfor %}
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+      </div>
+
       <div class="form-note-box">
         Pastikan data yang diisikan benar. Nomor permohonan akan dibuat otomatis
         dan dapat dipakai untuk melacak status di halaman <strong>Lacak</strong>.
@@ -252,5 +294,31 @@
       fillFaculties();
     }
   })();
+</script>
+<script>
+(function () {
+  const typeSelect = document.getElementById('letter_type');
+  const section = document.getElementById('custom-section');
+  const container = document.getElementById('custom-fields');
+  if (!typeSelect || !section || !container) return;
+
+  function sync() {
+    const selected = typeSelect.value;
+    let visible = 0;
+    container.querySelectorAll('[data-letter-type]').forEach(function (box) {
+      const show = box.getAttribute('data-letter-type') === selected;
+      box.hidden = !show;
+      box.querySelectorAll('input, select, textarea').forEach(function (input) {
+        input.disabled = !show;
+        input.required = show && input.getAttribute('data-required') === '1';
+      });
+      if (show) visible += 1;
+    });
+    section.hidden = visible === 0;
+  }
+
+  typeSelect.addEventListener('change', sync);
+  sync();
+})();
 </script>
 {% endblock %}

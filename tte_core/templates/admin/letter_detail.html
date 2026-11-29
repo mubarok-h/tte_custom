@@ -68,6 +68,63 @@
       </div>
     </div>
 
+    {% if custom_fields %}
+    {% set editable = letter.status not in ('signed', 'rejected') and (not document or document.status != 'signed') %}
+    <div class="card mb-4">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <h5 class="card-title mb-0">Data tambahan</h5>
+        {% if not editable %}<span class="badge bg-label-secondary">terkunci</span>{% endif %}
+      </div>
+      <div class="card-body">
+        {% if editable %}
+        <form method="post" action="/admin/letters/{{ letter.id }}/custom-values">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <div class="row g-3">
+            {% for field in custom_fields %}
+            {% set value = custom_values.get(field.key, '') %}
+            <div class="col-12 col-md-6">
+              <label class="form-label" for="cf-edit-{{ field.key }}">
+                {{ field.label }}{% if field.required %} *{% endif %}
+              </label>
+              {% if field.field_type == 'textarea' %}
+              <textarea id="cf-edit-{{ field.key }}" name="{{ field.key }}" class="form-control" rows="2">{{ value }}</textarea>
+              {% elif field.field_type == 'select' %}
+              <select id="cf-edit-{{ field.key }}" name="{{ field.key }}" class="form-select">
+                <option value="">— pilih —</option>
+                {% for option in field.options or [] %}
+                <option value="{{ option }}" {{ 'selected' if value == option else '' }}>{{ option }}</option>
+                {% endfor %}
+              </select>
+              {% else %}
+              <input id="cf-edit-{{ field.key }}" name="{{ field.key }}" class="form-control"
+                     type="{{ 'date' if field.field_type == 'date' else ('number' if field.field_type == 'number' else ('email' if field.field_type == 'email' else 'text')) }}"
+                     value="{{ value }}">
+              {% endif %}
+            </div>
+            {% endfor %}
+          </div>
+          <button class="btn btn-primary mt-3" type="submit">
+            <i class="bx bx-save me-1"></i>Simpan data tambahan
+          </button>
+          {% if document %}
+          <div class="form-note mt-2">PDF sudah dibuat. Buat ulang PDF setelah menyimpan agar perubahan ikut tercetak.</div>
+          {% endif %}
+        </form>
+        {% else %}
+        <dl class="row doc-facts mb-0">
+          {% for field in custom_fields %}
+          <dt class="col-sm-4">{{ field.label }}</dt>
+          <dd class="col-sm-8">
+            {% set value = custom_values.get(field.key, '') %}
+            {{ (value | tanggal_iso) if (field.field_type == 'date' and value) else (value or '—') }}
+          </dd>
+          {% endfor %}
+        </dl>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
     <div class="card">
       <div class="card-header"><h5 class="card-title mb-0">Riwayat proses</h5></div>
       <div class="card-body">

@@ -46,6 +46,7 @@ from ..admin_auth import (
 )
 from ..audit import append_event, verify_chain
 from ..branding import get_site_settings, load_branding
+from ..letter_fields import fields_for
 from ..config import get_settings
 from ..db import get_db
 from ..mailer import (
@@ -79,6 +80,7 @@ from ..models import (
     Faculty,
     Institution,
     LetterHead,
+    LetterField,
     LetterRequest,
     LetterStyle,
     LetterTemplate,
@@ -186,6 +188,20 @@ def _pretty_json(value) -> str:
 
 templates.env.filters["filesize"] = _human_size
 templates.env.filters["tanggal"] = _fmt_dt
+
+
+def _fmt_iso_date(value):
+    if not value:
+        return "-"
+    try:
+        from datetime import date as _date
+
+        return _fmt_dt(_date.fromisoformat(str(value)))
+    except ValueError:
+        return str(value)
+
+
+templates.env.filters["tanggal_iso"] = _fmt_iso_date
 templates.env.filters["prettyjson"] = _pretty_json
 
 
@@ -2058,6 +2074,9 @@ def letter_detail(
     if document is not None and letter.status == "approved":
         # Data lama: finalisasi bila seluruh tanda tangan sudah lengkap.
         finalize_letter_if_complete(db, document.id)
+    letter_template = _template_for_letter(db, letter)
+    custom_fields = fields_for(db, letter_template.id) if letter_template else []
+
     return templates.TemplateResponse(
         request,
         "admin/letter_detail.html",
@@ -2068,7 +2087,9 @@ def letter_detail(
             document=document,
             statuses=LETTER_STATUSES,
             signers=_active_signers(db),
-            template=_template_for_letter(db, letter),
+            template=letter_template,
+            custom_fields=custom_fields,
+            custom_values=letter.custom_values or {},
             letter_signer=(
                 db.get(SignerProfile, letter.signer_id)
                 if letter.signer_id
@@ -2379,6 +2400,7 @@ def letter_template_new(
             request,
             active="templates",
             editing=None,
+            custom_fields=[],
             default_body=META_BLOCK_HTML,
             signers=_active_signers(db),
             keyword_groups=KEYWORD_GROUPS,
@@ -2405,6 +2427,7 @@ def letter_template_edit(
             request,
             active="templates",
             editing=template,
+            custom_fields=fields_for(db, template.id),
             signers=_active_signers(db),
             keyword_groups=KEYWORD_GROUPS,
             letterhead=get_active_letterhead(db),
@@ -2569,9 +2592,16 @@ def letter_template_preview(
             letter, signer, settings, branding=load_branding(db)
         )
     else:
+        selected_type = letter_type.strip()
         context = sample_context(
-            settings, load_branding(db), letter_type=letter_type.strip()
+            settings, load_branding(db), letter_type=selected_type
         )
+        sample_template = db.execute(
+            select(LetterTemplate).where(
+                LetterTemplate.letter_type == selected_type
+            )
+        ).scalar_one_or_none()
+        context.update(_custom_field_samples(db, sample_template))
 
     document, unknown = render_preview_html(
         body_html,
@@ -3571,3 +3601,226 @@ def settings_copy_to_letterhead(
         "/admin/letterhead",
         "Identitas disalin ke kop surat. Periksa pratinjaunya.",
     )
+
+
+# ---------------------------------------------------------------------------
+# Kolom isian tambahan per format surat
+# ---------------------------------------------------------------------------
+
+
+def _custom_field_samples(
+    db: Session, template: LetterTemplate | None
+) -> dict[str, str]:
+    from ..letter_fields import fields_for, sample_value
+
+    if template is None:
+        return {}
+    return {
+        field.key: sample_value(field)
+        for field in fields_for(db, template.id)
+    }
+
+
+@router.get("/letter-templates/{template_id}/fields", response_class=HTMLResponse)
+def letter_fields_page(
+    request: Request,
+    template_id: str,
+    edit: str = Query(default=""),
+    db: Session = Depends(get_db),
+    _admin=Depends(require_permission("templates")),
+):
+    from ..letter_fields import FIELD_TYPES, MAX_FIELDS, fields_for
+
+    template = db.get(LetterTemplate, template_id)
+    if template is None:
+        raise HTTPException(status_code=404, detail="Format surat tidak ditemukan.")
+    editing = db.get(LetterField, edit) if edit else None
+    if editing is not None and editing.template_id != template.id:
+        editing = None
+    return templates.TemplateResponse(
+        request,
+        "admin/letter_fields.html",
+        _context(
+            request,
+            active="templates",
+            template=template,
+            fields=fields_for(db, template.id),
+            field_types=FIELD_TYPES,
+            max_fields=MAX_FIELDS,
+            editing=editing,
+        ),
+    )
+
+
+@router.post("/letter-templates/{template_id}/fields")
+def letter_field_save(
+    template_id: str,
+    label: str = Form(default=""),
+    key: str = Form(default=""),
+    field_type: str = Form(default="text"),
+    required: str = Form(default=""),
+    options: str = Form(default=""),
+    placeholder: str = Form(default=""),
+    help_text: str = Form(default=""),
+    sort_order: str = Form(default=""),
+    field_id: str = Form(default=""),
+    db: Session = Depends(get_db),
+    _admin=Depends(require_permission("templates")),
+    _csrf: None = Depends(require_csrf),
+):
+    from ..letter_fields import (
+        FIELD_TYPES,
+        MAX_FIELDS,
+        fields_for,
+        parse_options,
+        slugify,
+        validate_key,
+    )
+
+    target = f"/admin/letter-templates/{template_id}/fields"
+    template = db.get(LetterTemplate, template_id)
+    if template is None:
+        return _redirect("/admin/letter-templates", "Format tidak ditemukan.", "err")
+
+    label = label.strip()
+    key = slugify(key or label)
+    if not label:
+        return _redirect(target, "Label kolom wajib diisi.", "err")
+    error = validate_key(key)
+    if error:
+        return _redirect(target, error, "err")
+    if field_type not in FIELD_TYPES:
+        return _redirect(target, "Tipe kolom tidak dikenal.", "err")
+
+    field = db.get(LetterField, field_id) if field_id else None
+    if field is not None and field.template_id != template.id:
+        field = None
+    duplicate = db.execute(
+        select(LetterField).where(
+            LetterField.template_id == template.id,
+            LetterField.key == key,
+        )
+    ).scalar_one_or_none()
+    if duplicate is not None and duplicate is not field:
+        return _redirect(
+            target, f"Key '{key}' sudah dipakai kolom lain.", "err"
+        )
+
+    current = fields_for(db, template.id)
+    if field is None:
+        if len(current) >= MAX_FIELDS:
+            return _redirect(
+                target,
+                f"Maksimal {MAX_FIELDS} kolom per format.",
+                "err",
+            )
+        field = LetterField(template_id=template.id, key=key)
+        db.add(field)
+
+    field.key = key
+    field.label = label
+    field.field_type = field_type
+    field.required = bool(required)
+    field.options = parse_options(options) if field_type == "select" else None
+    if field_type == "select" and not field.options:
+        return _redirect(target, "Kolom pilihan wajib punya opsi.", "err")
+    field.placeholder = placeholder.strip() or None
+    field.help_text = help_text.strip() or None
+    try:
+        field.sort_order = int(sort_order) if sort_order.strip() else field.sort_order
+    except ValueError:
+        field.sort_order = field.sort_order
+
+    append_event(
+        db,
+        "letter_field.saved",
+        {
+            "template_id": template.id,
+            "key": key,
+            "label": label,
+            "type": field_type,
+        },
+    )
+    db.commit()
+    return _redirect(target, f"Kolom '{label}' disimpan.")
+
+
+@router.post("/letter-templates/{template_id}/fields/{field_id}/delete")
+def letter_field_delete(
+    template_id: str,
+    field_id: str,
+    db: Session = Depends(get_db),
+    _admin=Depends(require_permission("templates")),
+    _csrf: None = Depends(require_csrf),
+):
+    target = f"/admin/letter-templates/{template_id}/fields"
+    field = db.get(LetterField, field_id)
+    if field is None or field.template_id != template_id:
+        return _redirect(target, "Kolom tidak ditemukan.", "err")
+    label = field.label
+    append_event(
+        db,
+        "letter_field.deleted",
+        {"template_id": template_id, "key": field.key, "label": label},
+    )
+    db.delete(field)
+    db.commit()
+    return _redirect(
+        target,
+        f"Kolom '{label}' dihapus. Nilai pada permohonan lama tetap tersimpan.",
+    )
+
+
+@router.post("/letters/{letter_id}/custom-values")
+async def letter_custom_values_save(
+    request: Request,
+    letter_id: str,
+    db: Session = Depends(get_db),
+    _admin=Depends(require_permission("letters")),
+    _csrf: None = Depends(require_csrf),
+):
+    from ..letter_fields import validate_values
+
+    target = f"/admin/letters/{letter_id}"
+    letter = db.get(LetterRequest, letter_id)
+    if letter is None:
+        return _redirect("/admin/letters", "Permintaan tidak ditemukan.", "err")
+    denied = _deny_letter(request, letter)
+    if denied is not None:
+        return denied
+    if letter.status in ("signed", "rejected"):
+        return _redirect(
+            target,
+            "Data tambahan tidak dapat diubah setelah surat terbit/ditolak.",
+            "err",
+        )
+    document = db.get(Document, letter.document_id) if letter.document_id else None
+    if document is not None and document.status == "signed":
+        return _redirect(
+            target,
+            "Dokumen sudah ditandatangani; data tambahan tidak dapat diubah.",
+            "err",
+        )
+
+    template = _template_for_letter(db, letter)
+    fields = fields_for(db, template.id) if template else []
+    if not fields:
+        return _redirect(target, "Format ini tidak punya kolom tambahan.", "err")
+
+    posted = await request.form()
+    raw = {field.key: str(posted.get(field.key, "") or "") for field in fields}
+    values, errors = validate_values(fields, raw)
+    if errors:
+        return _redirect(target, " ".join(errors), "err")
+
+    letter.custom_values = values or None
+    append_event(
+        db,
+        "letter.custom_values_updated",
+        {"letter_id": letter.id, "keys": sorted(values.keys())},
+    )
+    db.commit()
+    note = ""
+    if document is not None:
+        note = " Buat ulang PDF agar perubahan masuk ke dokumen."
+    return _redirect(target, "Data tambahan diperbarui." + note)
