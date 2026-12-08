@@ -29,6 +29,7 @@ os.environ.update(
         "DEV_DIR": str(TEST_ROOT / "ca"),
         "PKI_OUT": str(PKI_OUT),
         "TTE_VERIFY_BASE_URL": "http://testserver",
+        "TTE_PUBLIC_BASE_URL": "http://testserver",
         "TTE_REQUIRE_AUTH": "false",
         "TTE_ENABLE_MULTISIGN": "true",
     }

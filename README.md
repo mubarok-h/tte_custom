@@ -37,6 +37,16 @@ Buka:
 - Dokumentasi API: <http://localhost:8000/docs>
 - Sertifikat CA: <http://localhost:8000/ca>
 
+Alternatif tanpa memasang Python/WeasyPrint di host (DDEV, Python 3.13 di container):
+
+```bash
+ddev start
+# Portal: https://tte.ddev.site:8001
+```
+
+`ddev start` membuat `.env`, CA dev, dan `.venv` secara otomatis pada kunjungan pertama.
+Detail ada di `PANDUAN-LOKAL.md` bagian C.
+
 `make bootstrap` membuat:
 
 ```

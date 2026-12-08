@@ -15,6 +15,7 @@ di dalam paket — tidak perlu clone repo, tidak perlu `make bootstrap`.
 | `data/documents/` | berkas PDF contoh (original + signed) |
 | `.env` | konfigurasi lokal (sama dengan `.env.example`, hanya placeholder) |
 | `Dockerfile`, `docker-compose.yml` | jalur Docker bila lebih suka |
+| `.ddev/` | konfigurasi DDEV (Python 3.13 di container, auto-setup `.env` + CA) |
 | `docs/`, `deploy/` | kebijakan, threat model, contoh unit Apache/systemd |
 
 > **PENTING:** CA di dalam paket adalah **CA dev** (dibuat 15 Nov 2026, root
@@ -58,7 +59,38 @@ python3 -m venv .venv
 Setara dengan `make venv && make dev` (Makefile disediakan; `make bootstrap` **tidak perlu**
 karena CA dev sudah ada).
 
-## C. Jalur Docker
+## C. Jalur DDEV (disarankan di Linux/macOS)
+
+DDEV menjalankan aplikasi di container dengan Python 3.13, jadi tidak perlu memasang
+dependensi Python/WeasyPrint di host dan tidak terpengaruh versi Python sistem.
+
+```bash
+cd tte_custom
+ddev start
+```
+
+Buka:
+
+- Portal: <https://tte.ddev.site:8001/>
+- Panel admin: <https://tte.ddev.site:8001/admin> (password: nilai `TTE_ADMIN_TOKEN` di `.env`)
+- Swagger: <https://tte.ddev.site:8001/docs>
+- Sertifikat CA: <https://tte.ddev.site:8001/ca>
+
+`ddev start` otomatis membuat `.env` (bila belum ada), CA dev, dan virtualenv
+di `.venv` pada kunjungan pertama. Perintah lain:
+
+```bash
+ddev stop                 # hentikan container
+ddev restart              # terapkan perubahan .ddev/config.yaml
+ddev ssh                  # masuk shell container
+ddev exec make test       # jalankan test di dalam container
+ddev logs -s web          # log aplikasi/uvicorn
+ddev describe             # lihat URL dan port
+```
+
+---
+
+## D. Jalur Docker
 
 ```bash
 docker compose up -d --build
@@ -69,7 +101,7 @@ jadi dokumen lama tetap terbaca.
 
 ---
 
-## D. Konfigurasi (.env)
+## E. Konfigurasi (.env)
 
 Nilai dev yang sudah terisi: `TTE_DATA_DIR=./data`, `TTE_SIGNING_P12=./data/pki/rektor.p12`,
 `TTE_SIGNING_P12_PASSPHRASE=changeit`, `TTE_INSTITUTION=STIT Buntet Pesantren`.
@@ -90,7 +122,7 @@ TTE_VERIFY_BASE_URL=http://127.0.0.1:8000
 
 ---
 
-## E. Uji satu siklus tanda tangan (curl)
+## F. Uji satu siklus tanda tangan (curl)
 
 ```bash
 # kalau TTE_REQUIRE_AUTH=true, tambahkan header: -H "X-API-Key: <TTE_ADMIN_TOKEN>"
@@ -106,7 +138,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/sign-requests/<req_id>/sign
 Di PowerShell, `curl` adalah alias `Invoke-WebRequest` — pakai `curl.exe` agar sintaks di atas
 berlaku.
 
-## F. Menerbitkan penanda tangan baru
+## G. Menerbitkan penanda tangan baru
 
 Cara termudah: tambahkan penanda tangan di **Panel Admin → Penanda Tangan**.
 Sertifikat P12 diterbitkan otomatis di `data/pki/signers/<id>/` dan dihapus
@@ -125,7 +157,7 @@ mempertahankan izin berkas, jalankan sekali `chmod +x ca/scripts/*.sh`.
 Penerbitan manual menulis ke `ca/dev/leaves/`; salin `.p12` ke `data/pki/` dan
 arahkan `TTE_SIGNING_P12` sebagai fallback global.
 
-## G. Menjalankan test
+## H. Menjalankan test
 
 ```bash
 pip install -r requirements-dev.txt
@@ -138,7 +170,7 @@ di lokal — upload → sign-request → consent → sign → verify — menghas
 
 ---
 
-## H. Panel admin (UI)
+## I. Panel admin (UI)
 
 Buka <http://127.0.0.1:8000/admin>, masuk dengan pengguna `admin` (dapat diubah
 lewat `TTE_ADMIN_USERNAME`) dan password dari `TTE_ADMIN_TOKEN`.
