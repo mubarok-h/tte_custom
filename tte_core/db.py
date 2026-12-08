@@ -219,7 +219,7 @@ def _ensure_document_columns() -> None:
 
 
 def _ensure_letter_template_columns() -> None:
-    """Tambahkan kolom folder Drive pada letter_templates (DB lama)."""
+    """Tambahkan kolom baru pada letter_templates (DB lama)."""
     from sqlalchemy import inspect, text
 
     engine = get_engine()
@@ -243,6 +243,11 @@ def _ensure_letter_template_columns() -> None:
         statements.append(
             "ALTER TABLE letter_templates ADD COLUMN meta_cleanup BOOLEAN"
             " DEFAULT 0"
+        )
+    if "paper_size" not in columns:
+        statements.append(
+            "ALTER TABLE letter_templates ADD COLUMN paper_size VARCHAR(16)"
+            " DEFAULT 'A4'"
         )
     if not statements:
         return

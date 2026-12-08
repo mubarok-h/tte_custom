@@ -428,6 +428,11 @@ keterangan lulus, rekomendasi, keterangan lainnya) dan muncul sebagai pilihan
 di `/permohonan`. Isi surat berupa HTML yang bisa diedit dengan pratinjau
 langsung. Kop surat bersifat global dan dipakai seluruh format.
 
+Setiap format punya pilihan **Ukuran kertas** yang menentukan halaman PDF:
+**A4** (210 × 297 mm), **F4 / Folio** (215 × 330 mm), dan **Quarto / Letter**
+(216 × 279 mm). Pilihan ini juga dipakai pratinjau dan ditampilkan pada daftar
+format surat.
+
 Baris **Nomor** dan **Hal** juga bagian dari isi surat, bukan disisipkan
 otomatis, sehingga label, urutan, dan jumlah barisnya bisa diubah per format
 (atau dihapus bila tidak diperlukan). Panel **Kata kunci → Nomor & Hal**

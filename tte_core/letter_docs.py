@@ -575,7 +575,30 @@ def font_stack(family: str | None) -> str:
     return f'"{safe}", serif'
 
 
-def style_css(style: LetterStyle | None = None) -> str:
+# Ukuran kertas yang boleh dipilih per format surat: kode -> (label, CSS size).
+PAPER_SIZES: dict[str, tuple[str, str]] = {
+    "A4": ("A4 (210 × 297 mm)", "210mm 297mm"),
+    "F4": ("F4 / Folio (215 × 330 mm)", "215mm 330mm"),
+    "Quarto": ("Quarto / Letter (216 × 279 mm)", "216mm 279mm"),
+}
+DEFAULT_PAPER_SIZE = "A4"
+
+
+def normalize_paper_size(value: str | None) -> str:
+    key = (value or "").strip().lower()
+    for code in PAPER_SIZES:
+        if key == code.lower():
+            return code
+    return DEFAULT_PAPER_SIZE
+
+
+def paper_css_size(value: str | None) -> str:
+    return PAPER_SIZES[normalize_paper_size(value)][1]
+
+
+def style_css(
+    style: LetterStyle | None = None, paper_size: str | None = None
+) -> str:
     s = style or default_style()
     size = _num(s.body_size_pt, 12.0, 8.0, 24.0)
     line = _num(s.line_height, 1.55, 1.0, 3.0)
@@ -591,7 +614,7 @@ def style_css(style: LetterStyle | None = None) -> str:
 
     css = """
 @page {
-  size: A4;
+  size: @PAPER;
   margin: @MTcm @MRcm @MBcm @MLcm;
   @bottom-center {
     content: "Halaman " counter(page) " dari " counter(pages);
@@ -697,6 +720,7 @@ hr { border: 0; border-top: .8pt solid #444; margin: 10pt 0; }
         "@KM": f"{km:g}",
         "@KA": f"{ka:g}",
         "@KOPGAP": f"{kg:g}",
+        "@PAPER": paper_css_size(paper_size),
     }
     for token, value in replacements.items():
         css = css.replace(token, value)
@@ -722,7 +746,7 @@ def render_letter_html(
     document = (
         "<!doctype html><html lang=\"id\"><head><meta charset=\"utf-8\">"
         f"<title>{html.escape(letter.letter_type)}</title>"
-        f"<style>{style_css(style)}</style></head><body>"
+        f"<style>{style_css(style, getattr(template, 'paper_size', None))}</style></head><body>"
         f"{render_letterhead(letterhead, logo_src=logo_src)}"
         f'<div class="body">{body}</div>'
         "</body></html>"
@@ -742,13 +766,14 @@ def render_preview_html(
     letterhead: LetterHead | None,
     logo_src: str | None = None,
     style: LetterStyle | None = None,
+    paper_size: str | None = None,
 ) -> tuple[str, list[str]]:
     """HTML utuh untuk pratinjau di browser (bukan PDF)."""
     body, unknown = render_text(body_html or "", context)
     document = (
         '<!doctype html><html lang="id"><head><meta charset="utf-8">'
         "<title>Pratinjau Surat</title>"
-        f"<style>{style_css(style)}"
+        f"<style>{style_css(style, paper_size)}"
         "body{background:#fff;padding:28px 34px;max-width:900px;margin:0 auto;}"
         "</style></head><body>"
         f"{render_letterhead(letterhead, logo_src=logo_src)}"

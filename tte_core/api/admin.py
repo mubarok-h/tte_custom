@@ -59,11 +59,13 @@ from ..mailer import (
 from ..letter_docs import (
     KEYWORD_GROUPS,
     META_BLOCK_HTML,
+    PAPER_SIZES,
     build_context,
     FONT_CHOICES,
     get_active_letterhead,
     get_active_style,
     logo_file,
+    normalize_paper_size,
     render_letter_html,
     render_pdf,
     render_preview_html,
@@ -2381,6 +2383,7 @@ def letter_templates_page(
             rows=_template_rows(db),
             signers=signers,
             signer_map={row.id: row for row in signers},
+            paper_sizes=PAPER_SIZES,
             letterhead=get_active_letterhead(db),
             drive_folders=_drive_folders(db),
         ),
@@ -2404,6 +2407,7 @@ def letter_template_new(
             default_body=META_BLOCK_HTML,
             signers=_active_signers(db),
             keyword_groups=KEYWORD_GROUPS,
+            paper_sizes=PAPER_SIZES,
             letterhead=get_active_letterhead(db),
             drive_folders=_drive_folders(db),
         ),
@@ -2430,6 +2434,7 @@ def letter_template_edit(
             custom_fields=fields_for(db, template.id),
             signers=_active_signers(db),
             keyword_groups=KEYWORD_GROUPS,
+            paper_sizes=PAPER_SIZES,
             letterhead=get_active_letterhead(db),
             drive_folders=_drive_folders(db),
         ),
@@ -2442,6 +2447,7 @@ def letter_template_save(
     letter_type: str = Form(default=""),
     name: str = Form(default=""),
     audience: str = Form(default="mahasiswa"),
+    paper_size: str = Form(default="A4"),
     body_html: str = Form(default=""),
     signer_id: str = Form(default=""),
     drive_folder_ref: str = Form(default=""),
@@ -2489,6 +2495,7 @@ def letter_template_save(
     template.audience = (
         audience if audience in ("mahasiswa", "dosen", "keduanya") else "mahasiswa"
     )
+    template.paper_size = normalize_paper_size(paper_size)
     template.body_html = body_html
     template.meta_cleanup = True
     template.signer_id = signer.id if signer else None
@@ -2503,6 +2510,7 @@ def letter_template_save(
         {
             "template_id": template.id,
             "letter_type": letter_type,
+            "paper_size": template.paper_size,
             "active": template.is_active,
         },
     )
@@ -2571,6 +2579,7 @@ def letter_template_preview(
     letter_id: str = Form(default=""),
     signer_id: str = Form(default=""),
     letter_type: str = Form(default=""),
+    paper_size: str = Form(default=""),
     db: Session = Depends(get_db),
     _admin=Depends(require_permission("templates")),
     _csrf: None = Depends(require_csrf),
@@ -2578,6 +2587,7 @@ def letter_template_preview(
     settings = get_settings()
     signer = db.get(SignerProfile, signer_id) if signer_id else None
     letter = db.get(LetterRequest, letter_id) if letter_id else None
+    selected_template: LetterTemplate | None = None
     if letter is not None:
         _user = getattr(request.state, "user", None)
         if _user is not None and not scope_mod.can_access_letter(_user, letter):
@@ -2591,17 +2601,19 @@ def letter_template_preview(
         context = build_context(
             letter, signer, settings, branding=load_branding(db)
         )
+        if letter.template_id:
+            selected_template = db.get(LetterTemplate, letter.template_id)
     else:
         selected_type = letter_type.strip()
         context = sample_context(
             settings, load_branding(db), letter_type=selected_type
         )
-        sample_template = db.execute(
+        selected_template = db.execute(
             select(LetterTemplate).where(
                 LetterTemplate.letter_type == selected_type
             )
         ).scalar_one_or_none()
-        context.update(_custom_field_samples(db, sample_template))
+        context.update(_custom_field_samples(db, selected_template))
 
     document, unknown = render_preview_html(
         body_html,
@@ -2609,6 +2621,10 @@ def letter_template_preview(
         get_active_letterhead(db),
         logo_src="/admin/letterhead/logo",
         style=get_active_style(db),
+        paper_size=(
+            paper_size.strip()
+            or (selected_template.paper_size if selected_template else "")
+        ),
     )
     return JSONResponse({"html": document, "unknown": unknown})
 
@@ -2998,6 +3014,7 @@ def letter_style_preview(
         get_active_letterhead(db),
         logo_src="/admin/letterhead/logo",
         style=get_active_style(db),
+        paper_size=template.paper_size if template is not None else None,
     )
     return HTMLResponse(document)
 

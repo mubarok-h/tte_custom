@@ -546,6 +546,8 @@ class LetterTemplate(Base):
     # disisipkan otomatis (migrasi sekali saat startup).
     meta_cleanup: Mapped[bool] = mapped_column(Boolean, default=False)
     audience: Mapped[str] = mapped_column(String(16), default="mahasiswa")
+    # Ukuran kertas PDF: A4, F4 (Folio), atau Quarto/Letter.
+    paper_size: Mapped[str] = mapped_column(String(16), default="A4")
     signer_id: Mapped[str | None] = mapped_column(
         ForeignKey("signers.id"), nullable=True
     )

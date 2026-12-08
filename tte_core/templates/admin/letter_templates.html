@@ -36,6 +36,7 @@
             <tr>
               <th>Jenis surat</th>
               <th>Penanda tangan</th>
+              <th>Kertas</th>
               <th>Status</th>
               <th class="text-end">Aksi</th>
             </tr>
@@ -54,6 +55,10 @@
                 {% else %}
                   <span class="text-muted">Dipilih saat generate</span>
                 {% endif %}
+              </td>
+              <td class="small">
+                {% set paper = paper_sizes.get(row.paper_size or 'A4') %}
+                <span class="badge bg-label-secondary">{{ paper[0] if paper else (row.paper_size or 'A4') }}</span>
               </td>
               <td>
                 {% if row.is_active %}

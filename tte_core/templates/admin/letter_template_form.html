@@ -50,6 +50,16 @@
             <div class="form-text">Menentukan di tab mana format ini muncul pada form permohonan.</div>
           </div>
           <div class="mb-3">
+            <label class="form-label" for="paper_size">Ukuran kertas</label>
+            {% set paper = (editing.paper_size or 'A4') if editing else 'A4' %}
+            <select id="paper_size" name="paper_size" class="form-select">
+              {% for code, info in paper_sizes.items() %}
+              <option value="{{ code }}" {{ 'selected' if paper == code else '' }}>{{ info[0] }}</option>
+              {% endfor %}
+            </select>
+            <div class="form-text">Ukuran halaman PDF surat ini; pratinjau mengikuti pilihan.</div>
+          </div>
+          <div class="mb-3">
             <label class="form-label" for="name">Nama format</label>
             <input id="name" name="name" class="form-control" required
                    value="{{ editing.name if editing else '' }}"
@@ -188,7 +198,8 @@
       <div class="card">
         <div class="card-header d-flex justify-content-between align-items-center">
           <h5 class="card-title mb-0">Pratinjau</h5>
-          <span class="badge bg-label-secondary">A4</span>
+          {% set paper_code = (editing.paper_size or 'A4') if editing else 'A4' %}
+          <span class="badge bg-label-secondary" id="paper-badge">{{ paper_sizes[paper_code][0] if paper_code in paper_sizes else paper_code }}</span>
         </div>
         <div class="card-body p-2">
           <iframe id="preview-frame" title="Pratinjau surat"
@@ -258,6 +269,8 @@
     data.append('body_html', content());
     const letterType = document.getElementById('letter_type');
     data.append('letter_type', letterType ? letterType.value : '');
+    const paperSize = document.getElementById('paper_size');
+    data.append('paper_size', paperSize ? paperSize.value : '');
     fetch('/admin/letter-templates/preview', { method: 'POST', body: data })
       .then(function (res) { return res.json(); })
       .then(function (payload) {
@@ -340,6 +353,17 @@
   caseStyle.addEventListener('change', schedule);
   const letterTypeInput = document.getElementById('letter_type');
   if (letterTypeInput) letterTypeInput.addEventListener('input', schedule);
+
+  const paperSizeSelect = document.getElementById('paper_size');
+  if (paperSizeSelect) {
+    paperSizeSelect.addEventListener('change', function () {
+      const badge = document.getElementById('paper-badge');
+      if (badge) {
+        badge.textContent = paperSizeSelect.options[paperSizeSelect.selectedIndex].textContent;
+      }
+      schedule();
+    });
+  }
 
   form.addEventListener('submit', function () {
     if (window.tinymce) tinymce.triggerSave();

@@ -1356,3 +1356,110 @@ def test_preview_uses_selected_letter_type(admin_client):
     payload = response.json()
     assert "Surat Tugas Dosen" in payload["html"]
     assert "Surat Keterangan Aktif Kuliah" not in payload["html"]
+
+
+def test_paper_size_per_format_dan_pdf(admin_client):
+    """Ukuran kertas per format tersimpan, dipakai pratinjau, dan jadi PDF."""
+    import io
+    from datetime import datetime, timezone
+
+    from pypdf import PdfReader
+    from sqlalchemy import select
+
+    from tte_core.db import get_session_factory
+    from tte_core.letter_docs import render_letter_html, render_pdf
+    from tte_core.models import LetterHead, LetterRequest, LetterTemplate
+
+    _login(admin_client)
+    letter_type = f"Surat F4 {uuid.uuid4().hex[:6]}"
+    created = admin_client.post(
+        "/admin/letter-templates/save",
+        data={
+            "csrf": _csrf(),
+            "letter_type": letter_type,
+            "name": "Format F4",
+            "paper_size": "F4",
+            "body_html": "<p>Halo [Nama].</p>[blok_ttd]",
+            "signer_id": "",
+            "is_active": "1",
+        },
+        follow_redirects=False,
+    )
+    assert created.status_code == 303
+
+    db = get_session_factory()()
+    template = db.execute(
+        select(LetterTemplate).where(LetterTemplate.letter_type == letter_type)
+    ).scalar_one()
+    assert template.paper_size == "F4"
+    template_id = template.id
+    db.close()
+
+    listing = admin_client.get("/admin/letter-templates")
+    assert "F4 / Folio" in listing.text
+
+    detail = admin_client.get(f"/admin/letter-templates/{template_id}")
+    assert detail.status_code == 200
+    assert 'value="F4" selected' in detail.text
+
+    preview = admin_client.post(
+        "/admin/letter-templates/preview",
+        data={
+            "csrf": _csrf(),
+            "body_html": "<p>Halo [Nama].</p>",
+            "letter_type": letter_type,
+            "paper_size": "Quarto",
+        },
+    )
+    assert preview.status_code == 200
+    assert "size: 216mm 279mm" in preview.json()["html"]
+
+    # Nilai di luar daftar kembali ke A4.
+    invalid_type = f"Surat B5 {uuid.uuid4().hex[:6]}"
+    invalid = admin_client.post(
+        "/admin/letter-templates/save",
+        data={
+            "csrf": _csrf(),
+            "letter_type": invalid_type,
+            "name": invalid_type,
+            "paper_size": "B5",
+            "body_html": "<p>Isi.</p>",
+            "signer_id": "",
+            "is_active": "1",
+        },
+        follow_redirects=False,
+    )
+    assert invalid.status_code == 303
+    db = get_session_factory()()
+    fallback = db.execute(
+        select(LetterTemplate).where(LetterTemplate.letter_type == invalid_type)
+    ).scalar_one()
+    assert fallback.paper_size == "A4"
+    db.close()
+
+    db = get_session_factory()()
+    template = db.get(LetterTemplate, template_id)
+    letter = LetterRequest(
+        request_no="REQ-F4-1",
+        applicant_name="Uji F4",
+        nim="1",
+        email="a@b.c",
+        letter_type=letter_type,
+        status="approved",
+        submitted_at=datetime.now(timezone.utc),
+    )
+    document, unknown = render_letter_html(
+        letter=letter,
+        template=template,
+        letterhead=LetterHead(name="Kop Uji"),
+        signer=None,
+        settings=get_settings(),
+    )
+    db.close()
+    assert unknown == []
+    assert "size: 215mm 330mm" in document
+
+    pdf = render_pdf(document)
+    box = PdfReader(io.BytesIO(pdf)).pages[0].mediabox
+    assert float(box.width) == pytest.approx(215 / 25.4 * 72, abs=1)
+    assert float(box.height) == pytest.approx(330 / 25.4 * 72, abs=1)
