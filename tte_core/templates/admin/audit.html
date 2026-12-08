@@ -6,9 +6,20 @@
     <h4 class="page-title mb-1">Audit Log</h4>
     <p class="page-subtitle">Setiap aksi penting dicatat dengan hash-chain SHA-256. Mengubah satu entri akan memutus rantai; menghapus event akan menghitung ulang rantai.</p>
   </div>
-  <a class="btn btn-outline-secondary" href="/admin/audit">
-    <i class="bx bx-refresh me-1"></i>Periksa ulang rantai
-  </a>
+  <div class="d-flex gap-2">
+    {% if not chain_ok %}
+    <form method="post" action="/admin/audit/rechain"
+          onsubmit="return confirm('Hitung ulang seluruh hash rantai audit? Lakukan setelah memastikan tidak ada perubahan data manual di luar aplikasi.');">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn btn-danger" type="submit">
+        <i class="bx bx-wrench me-1"></i>Perbaiki rantai
+      </button>
+    </form>
+    {% endif %}
+    <a class="btn btn-outline-secondary" href="/admin/audit">
+      <i class="bx bx-refresh me-1"></i>Periksa ulang rantai
+    </a>
+  </div>
 </div>
 
 {% if chain_ok %}
@@ -19,11 +30,14 @@
   </div>
 </div>
 {% else %}
-<div class="alert alert-danger d-flex align-items-center gap-2" role="alert">
-  <i class="bx bx-error-circle fs-5"></i>
+<div class="alert alert-danger align-items-start gap-2" role="alert">
   <div>
+    <i class="bx bx-error-circle fs-5 me-1"></i>
     Rantai audit <strong>tidak valid</strong> pada/atau sebelum {{ chain_count }} event.
-    Segera periksa integritas basis data dan berkas audit.
+    Rantai bisa terputus karena dua aksi tercatat bersamaan atau ada perubahan
+    langsung pada basis data. Periksa dulu payload event di sekitar titik putus;
+    jika datanya wajar, tekan <strong>Perbaiki rantai</strong> untuk menghitung
+    ulang hash (tercatat sebagai event <code>audit.rechained</code>).
   </div>
 </div>
 {% endif %}

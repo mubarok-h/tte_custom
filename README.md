@@ -238,9 +238,17 @@ Caddy akan menerbitkan TLS untuk `verif.stit-buntetpesantren.ac.id`
 ```bash
 make test      # 12 test: flow, tamper, QR, multisign, audit
 make audit     # periksa hash-chain audit log
+make rechain   # hitung ulang hash-chain bila `make audit` melaporkan putus
 make archive   # arsipkan dokumen yang melewati retensi 5 tahun
 make crl       # terbitkan ulang CRL
 ```
+
+Bila `make audit` (atau banner merah di halaman Audit Log) melaporkan rantai
+terputus, periksa dulu event di sekitar titik putus. Putusnya rantai bisa
+berasal dari pencatatan bersamaan versi lama atau perubahan manual pada basis
+data. Setelah datanya dipastikan wajar, jalankan `make rechain` atau tekan
+**Perbaiki rantai** di halaman Audit Log; aplikasi mencatat event
+`audit.rechained` agar perbaikan tetap terlacak.
 
 Jadwalkan di cron:
 
@@ -325,7 +333,11 @@ Fitur:
 - Unggah PDF, unduh PDF asli/TTE, dan salin tautan verifikasi.
 - Kelola profil penanda tangan (tambah, aktif/nonaktif).
 - Buat permintaan tanda tangan, catat consent, lalu tanda tangani dari UI.
-- Audit log ber-hash-chain: lihat payload dan periksa integritas rantai.
+- Audit log ber-hash-chain: lihat payload, periksa integritas rantai, dan tekan
+  **Perbaiki rantai** bila rantai terputus (mencatat event `audit.rechained`).
+- Penulisan event audit diserialisasi di proses aplikasi, sehingga dua aksi yang
+  tercatat bersamaan tetap menghasilkan rantai linear. Jalankan aplikasi dengan
+  satu worker uvicorn agar rantai tidak ditulis oleh beberapa proses sekaligus.
 - Hapus satu per satu atau sekaligus (centang banyak baris) untuk Audit Log, Riwayat
   pengiriman email, Permintaan TTE, Dokumen, dan Permintaan Surat. Menghapus event
   audit akan menghitung ulang hash-chain dan mencatat event `audit.purged`.

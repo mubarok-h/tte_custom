@@ -7,7 +7,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from .audit import append_event, verify_chain
+from .audit import append_event, find_break, rebuild_chain, verify_chain
 from .config import get_settings
 from .db import get_session_factory, init_db
 from .models import Document
@@ -19,7 +19,44 @@ def audit_check() -> int:
     try:
         ok, count = verify_chain(session)
         print(f"audit_chain_ok={ok} events={count}")
+        if not ok:
+            broken = find_break(session)
+            if broken is not None:
+                print(
+                    "audit_break_at="
+                    f"{broken.id} type={broken.event_type}"
+                    f" created_at={broken.created_at}"
+                )
         return 0 if ok else 1
+    finally:
+        session.close()
+
+
+def audit_rechain() -> int:
+    """Hitung ulang hash-chain audit pada basis data yang sudah terputus."""
+    init_db()
+    session = get_session_factory()()
+    try:
+        ok, count = verify_chain(session)
+        if ok:
+            print(f"audit_chain_ok=True events={count} (tidak ada perubahan)")
+            return 0
+        broken = find_break(session)
+        if broken is not None:
+            print(
+                "audit_break_at="
+                f"{broken.id} type={broken.event_type}"
+                f" created_at={broken.created_at}"
+            )
+        total = rebuild_chain(session)
+        append_event(
+            session,
+            "audit.rechained",
+            {"events": total, "broken_at": count, "by": "maintenance"},
+        )
+        session.commit()
+        print(f"audit_rechained=True events={total}")
+        return 0
     finally:
         session.close()
 
@@ -67,11 +104,15 @@ def archive_expired() -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Pemeliharaan TTE")
     parser.add_argument(
-        "command", choices=["audit", "archive"], help="audit | archive"
+        "command",
+        choices=["audit", "rechain", "archive"],
+        help="audit | rechain | archive",
     )
     args = parser.parse_args()
     if args.command == "audit":
         return audit_check()
+    if args.command == "rechain":
+        return audit_rechain()
     return archive_expired()
 
 

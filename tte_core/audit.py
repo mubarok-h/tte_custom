@@ -2,12 +2,57 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from .models import AuditEvent
+
+# Rantai hash hanya linear bila pembacaan "event terakhir" dan penambahan
+# event baru terjadi dalam satu transaksi eksklusif. Tanpa kunci ini dua
+# request bersamaan memakai prev_hash yang sama dan rantai jadi bercabang.
+_WRITE_LOCK = threading.RLock()
+_LOCK_FLAG = "audit_write_lock"
+
+
+def _release_write_lock(session: Session, transaction) -> None:
+    """Lepas kunci setelah transaksi terluar selesai (commit/rollback/close)."""
+    if transaction.parent is not None:
+        return
+    if session.info.pop(_LOCK_FLAG, False):
+        _WRITE_LOCK.release()
+
+
+def hold_write_lock(db: Session) -> None:
+    """Ambil kunci rantai audit sampai transaksi ``db`` selesai.
+
+    Kunci selalu didapat sebelum penulisan pertama pada transaksi, baik lewat
+    ``append_event``, ``rebuild_chain``, maupun listener ``before_flush``,
+    sehingga urutan kunci Python -> kunci tulis SQLite konsisten dan bebas
+    deadlock.
+    """
+    if db.info.get(_LOCK_FLAG):
+        return
+    _WRITE_LOCK.acquire()
+    db.info[_LOCK_FLAG] = True
+
+
+def is_chain_locked() -> bool:
+    """True bila masih ada thread lain yang memegang kunci rantai audit."""
+    if _WRITE_LOCK.acquire(blocking=False):
+        _WRITE_LOCK.release()
+        return False
+    return True
+
+
+def _hold_on_flush(session, flush_context, instances) -> None:  # noqa: ARG001
+    hold_write_lock(session)
+
+
+event.listen(Session, "before_flush", _hold_on_flush)
+event.listen(Session, "after_transaction_end", _release_write_lock)
 
 
 def canonical_json(payload: dict) -> str:
@@ -15,6 +60,7 @@ def canonical_json(payload: dict) -> str:
 
 
 def append_event(db: Session, event_type: str, payload: dict) -> AuditEvent:
+    hold_write_lock(db)
     last = db.execute(
         select(AuditEvent).order_by(AuditEvent.id.desc()).limit(1)
     ).scalar_one_or_none()
@@ -37,6 +83,7 @@ def rebuild_chain(db: Session) -> int:
     Seluruh hash dikosongkan lebih dulu agar unique index ``event_hash``
     tidak bentrok saat hash baru dihitung berurutan.
     """
+    hold_write_lock(db)
     events = (
         db.execute(select(AuditEvent).order_by(AuditEvent.id.asc()))
         .scalars()
@@ -57,6 +104,21 @@ def rebuild_chain(db: Session) -> int:
         prev = event.event_hash
     db.flush()
     return len(events)
+
+
+def find_break(db: Session) -> AuditEvent | None:
+    """Kembalikan event pertama yang memutus rantai (None bila rantai utuh)."""
+    prev = ""
+    for event in db.execute(
+        select(AuditEvent).order_by(AuditEvent.id.asc())
+    ).scalars():
+        expected = hashlib.sha256(
+            (prev + canonical_json(event.payload)).encode("utf-8")
+        ).hexdigest()
+        if expected != event.event_hash or (event.prev_hash or "") != prev:
+            return event
+        prev = event.event_hash
+    return None
 
 
 def verify_chain(db: Session) -> tuple[bool, int]:

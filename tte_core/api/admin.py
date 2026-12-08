@@ -44,7 +44,7 @@ from ..admin_auth import (
     require_superuser,
     weak_credentials,
 )
-from ..audit import append_event, rebuild_chain, verify_chain
+from ..audit import append_event, hold_write_lock, rebuild_chain, verify_chain
 from ..branding import get_site_settings, load_branding
 from ..letter_fields import fields_for
 from ..config import get_settings
@@ -311,6 +311,7 @@ def _deny_document(request: Request, db: Session, doc: Document):
 
 def _purge_document(db: Session, doc: Document, config) -> dict:
     """Hapus dokumen beserta token verifikasi dan berkas di Drive."""
+    hold_write_lock(db)
     metadata = {
         "document_id": doc.id,
         "short_id": doc.short_id,
@@ -339,6 +340,7 @@ def _purge_document(db: Session, doc: Document, config) -> dict:
 
 def _purge_sign_request(db: Session, sign_req: SignRequest, actor: str) -> dict:
     """Hapus permintaan TTE; catatan tanda tangan tetap tersimpan."""
+    hold_write_lock(db)
     db.execute(
         update(SignatureRecord)
         .where(SignatureRecord.sign_request_id == sign_req.id)
@@ -358,6 +360,7 @@ def _purge_sign_request(db: Session, sign_req: SignRequest, actor: str) -> dict:
 
 def _purge_letter(db: Session, letter: LetterRequest, actor: str) -> dict:
     """Hapus permohonan surat; log email tetap ada tanpa tautan surat."""
+    hold_write_lock(db)
     db.execute(
         update(EmailLog)
         .where(EmailLog.letter_id == letter.id)
@@ -1535,6 +1538,35 @@ def audit_bulk_delete(
     _csrf: None = Depends(require_csrf),
 ):
     return _audit_purge(request, db, ids, admin)
+
+
+@router.post("/audit/rechain")
+def audit_rechain(
+    request: Request,
+    db: Session = Depends(get_db),
+    admin=Depends(require_permission("audit")),
+    _csrf: None = Depends(require_csrf),
+):
+    """Hitung ulang seluruh rantai hash pada basis data yang sudah terputus."""
+    chain_ok, chain_count = verify_chain(db)
+    if chain_ok:
+        return _redirect(
+            "/admin/audit",
+            f"Rantai audit sudah valid ({chain_count} event).",
+            "ok",
+        )
+    total = rebuild_chain(db)
+    append_event(
+        db,
+        "audit.rechained",
+        {"events": total, "broken_at": chain_count, "by": admin.name},
+    )
+    db.commit()
+    return _redirect(
+        "/admin/audit",
+        f"Rantai audit dihitung ulang untuk {total} event dan kembali valid.",
+        "warn",
+    )
 
 
 def _audit_purge(request: Request, db: Session, ids: list[str], admin):

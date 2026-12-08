@@ -1,4 +1,4 @@
-.PHONY: help venv bootstrap dev test docker-up docker-down issue revoke crl verify audit archive
+.PHONY: help venv bootstrap dev test docker-up docker-down issue revoke crl verify audit rechain archive
 
 help:
 	@echo "Target:"
@@ -13,6 +13,7 @@ help:
 	@echo "  crl         Perbarui CRL"
 	@echo "  verify      Verifikasi chain: make verify CERT=path/ke/cert.crt"
 	@echo "  audit       Periksa hash-chain audit log"
+	@echo "  rechain     Hitung ulang hash-chain audit yang terputus"
 	@echo "  archive     Arsipkan dokumen yang melewati masa retensi"
 
 venv:
@@ -49,6 +50,9 @@ verify:
 
 audit:
 	.venv/bin/python -m tte_core.maintenance audit
+
+rechain:
+	.venv/bin/python -m tte_core.maintenance rechain
 
 archive:
 	.venv/bin/python -m tte_core.maintenance archive
