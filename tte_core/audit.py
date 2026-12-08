@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -28,6 +29,34 @@ def append_event(db: Session, event_type: str, payload: dict) -> AuditEvent:
     )
     db.add(event)
     return event
+
+
+def rebuild_chain(db: Session) -> int:
+    """Hitung ulang hash-chain setelah sejumlah event dihapus.
+
+    Seluruh hash dikosongkan lebih dulu agar unique index ``event_hash``
+    tidak bentrok saat hash baru dihitung berurutan.
+    """
+    events = (
+        db.execute(select(AuditEvent).order_by(AuditEvent.id.asc()))
+        .scalars()
+        .all()
+    )
+    for event in events:
+        event.prev_hash = None
+        event.event_hash = f"rehash-{event.id}-{uuid4().hex}"
+    db.flush()
+
+    prev = ""
+    for event in events:
+        body = canonical_json(event.payload)
+        event.prev_hash = prev or None
+        event.event_hash = hashlib.sha256(
+            (prev + body).encode("utf-8")
+        ).hexdigest()
+        prev = event.event_hash
+    db.flush()
+    return len(events)
 
 
 def verify_chain(db: Session) -> tuple[bool, int]:

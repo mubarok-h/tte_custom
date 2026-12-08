@@ -326,6 +326,9 @@ Fitur:
 - Kelola profil penanda tangan (tambah, aktif/nonaktif).
 - Buat permintaan tanda tangan, catat consent, lalu tanda tangani dari UI.
 - Audit log ber-hash-chain: lihat payload dan periksa integritas rantai.
+- Hapus satu per satu atau sekaligus (centang banyak baris) untuk Audit Log, Riwayat
+  pengiriman email, Permintaan TTE, Dokumen, dan Permintaan Surat. Menghapus event
+  audit akan menghitung ulang hash-chain dan mencatat event `audit.purged`.
 - Pemeriksaan cepat dokumen memakai short ID + token.
 
 Keamanan panel:

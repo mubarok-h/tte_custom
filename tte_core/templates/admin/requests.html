@@ -11,6 +11,11 @@
   </a>
 </div>
 
+<form id="requests-bulk-form" method="post" action="/admin/requests/delete"
+      onsubmit="const n = document.querySelectorAll('.requests-row-check:checked').length; if (!n) { alert('Pilih minimal satu permintaan terlebih dahulu.'); return false; } return confirm('Hapus ' + n + ' permintaan tanda tangan terpilih?');">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+</form>
+
 <div class="card">
   <div class="card-header">
     <form method="get" action="/admin/requests" class="row g-3 align-items-end">
@@ -32,6 +37,18 @@
         {% endif %}
       </div>
     </form>
+    {% if requests %}
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3">
+      <div class="form-check mb-0">
+        <input class="form-check-input" type="checkbox" id="requests-select-all"
+               onchange="document.querySelectorAll('.requests-row-check').forEach((cb) => { cb.checked = this.checked; });">
+        <label class="form-check-label small" for="requests-select-all">Pilih semua di halaman ini</label>
+      </div>
+      <button class="btn btn-sm btn-outline-danger" type="submit" form="requests-bulk-form">
+        <i class="bx bx-trash me-1"></i>Hapus terpilih
+      </button>
+    </div>
+    {% endif %}
   </div>
 
   {% if requests %}
@@ -39,6 +56,7 @@
     <table class="table table-hover mb-0">
       <thead>
         <tr>
+          <th style="width: 32px;"></th>
           <th>Dokumen</th>
           <th>Penanda tangan</th>
           <th>Alasan</th>
@@ -50,6 +68,10 @@
       <tbody>
         {% for req in requests %}
         <tr>
+          <td>
+            <input class="form-check-input requests-row-check" type="checkbox" form="requests-bulk-form"
+                   name="ids" value="{{ req.id }}" aria-label="Pilih permintaan {{ req.id }}">
+          </td>
           <td>
             <a class="mono doc-link" href="/admin/documents/{{ req.document_id }}">
               {{ req.document.short_id if req.document else req.document_id[:8] }}
@@ -88,6 +110,14 @@
             {% if req.status == 'signed' %}
             <span class="small text-muted">Selesai</span>
             {% endif %}
+            <form method="post" action="/admin/requests/{{ req.id }}/delete" class="inline-form"
+                  onsubmit="return confirm('Hapus permintaan tanda tangan untuk dokumen ini?')">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="next" value="/admin/requests">
+              <button class="btn btn-sm btn-outline-danger" type="submit" title="Hapus permintaan">
+                <i class="bx bx-trash"></i>
+              </button>
+            </form>
           </td>
         </tr>
         {% endfor %}

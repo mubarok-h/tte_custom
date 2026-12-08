@@ -4,7 +4,7 @@
 <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-4">
   <div>
     <h4 class="page-title mb-1">Audit Log</h4>
-    <p class="page-subtitle">Setiap aksi penting dicatat dengan hash-chain SHA-256. Mengubah satu entri akan memutus rantai.</p>
+    <p class="page-subtitle">Setiap aksi penting dicatat dengan hash-chain SHA-256. Mengubah satu entri akan memutus rantai; menghapus event akan menghitung ulang rantai.</p>
   </div>
   <a class="btn btn-outline-secondary" href="/admin/audit">
     <i class="bx bx-refresh me-1"></i>Periksa ulang rantai
@@ -28,6 +28,11 @@
 </div>
 {% endif %}
 
+<form id="audit-bulk-form" method="post" action="/admin/audit/delete"
+      onsubmit="const n = document.querySelectorAll('.audit-row-check:checked').length; if (!n) { alert('Pilih minimal satu event terlebih dahulu.'); return false; } return confirm('Hapus ' + n + ' event audit? Rantai hash akan dihitung ulang otomatis.');">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+</form>
+
 <div class="card">
   <div class="card-header">
     <form method="get" action="/admin/audit" class="row g-3 align-items-end">
@@ -49,17 +54,33 @@
         {% endif %}
       </div>
     </form>
+    {% if events %}
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3">
+      <div class="form-check mb-0">
+        <input class="form-check-input" type="checkbox" id="audit-select-all"
+               onchange="document.querySelectorAll('.audit-row-check').forEach((cb) => { cb.checked = this.checked; });">
+        <label class="form-check-label small" for="audit-select-all">Pilih semua di halaman ini</label>
+      </div>
+      <button class="btn btn-sm btn-outline-danger" type="submit" form="audit-bulk-form">
+        <i class="bx bx-trash me-1"></i>Hapus terpilih
+      </button>
+    </div>
+    {% endif %}
   </div>
 
   {% if events %}
   <div class="table-responsive">
     <table class="table table-hover mb-0">
       <thead>
-        <tr><th>#</th><th>Waktu</th><th>Jenis</th><th>Payload</th><th>Hash</th></tr>
+        <tr><th style="width: 32px;"></th><th>#</th><th>Waktu</th><th>Jenis</th><th>Payload</th><th>Hash</th><th class="text-end">Aksi</th></tr>
       </thead>
       <tbody>
         {% for event in events %}
         <tr>
+          <td>
+            <input class="form-check-input audit-row-check" type="checkbox" form="audit-bulk-form"
+                   name="ids" value="{{ event.id }}" aria-label="Pilih event {{ event.id }}">
+          </td>
           <td class="mono text-nowrap">{{ event.id }}</td>
           <td class="small text-muted text-nowrap">{{ event.created_at | tanggal }}</td>
           <td><span class="badge bg-label-primary">{{ event.event_type }}</span></td>
@@ -70,6 +91,15 @@
             </details>
           </td>
           <td class="mono small">{{ event.event_hash[:12] }}…</td>
+          <td class="text-end">
+            <form method="post" action="/admin/audit/{{ event.id }}/delete" class="inline-form"
+                  onsubmit="return confirm('Hapus event #{{ event.id }} ({{ event.event_type }})? Rantai hash akan dihitung ulang otomatis.')">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <button class="btn btn-sm btn-outline-danger" type="submit" title="Hapus event">
+                <i class="bx bx-trash"></i>
+              </button>
+            </form>
+          </td>
         </tr>
         {% endfor %}
       </tbody>

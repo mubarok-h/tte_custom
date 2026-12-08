@@ -26,7 +26,7 @@ from fastapi.responses import (
     RedirectResponse,
 )
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..admin_auth import (
@@ -44,7 +44,7 @@ from ..admin_auth import (
     require_superuser,
     weak_credentials,
 )
-from ..audit import append_event, verify_chain
+from ..audit import append_event, rebuild_chain, verify_chain
 from ..branding import get_site_settings, load_branding
 from ..letter_fields import fields_for
 from ..config import get_settings
@@ -307,6 +307,87 @@ def _deny_document(request: Request, db: Session, doc: Document):
             "err",
         )
     return None
+
+
+def _purge_document(db: Session, doc: Document, config) -> dict:
+    """Hapus dokumen beserta token verifikasi dan berkas di Drive."""
+    metadata = {
+        "document_id": doc.id,
+        "short_id": doc.short_id,
+        "filename": doc.filename,
+        "source_hash": doc.source_hash,
+        "final_hash": doc.final_hash,
+        "status": doc.status,
+    }
+    append_event(db, "document.deleted", metadata)
+    drive_delete_file(config, doc.drive_original_id or "")
+    drive_delete_file(config, doc.drive_signed_id or "")
+    tokens = (
+        db.execute(
+            select(VerificationToken).where(
+                VerificationToken.document_id == doc.id
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for token in tokens:
+        db.delete(token)
+    db.delete(doc)
+    return metadata
+
+
+def _purge_sign_request(db: Session, sign_req: SignRequest, actor: str) -> dict:
+    """Hapus permintaan TTE; catatan tanda tangan tetap tersimpan."""
+    db.execute(
+        update(SignatureRecord)
+        .where(SignatureRecord.sign_request_id == sign_req.id)
+        .values(sign_request_id=None)
+    )
+    metadata = {
+        "request_id": sign_req.id,
+        "document_id": sign_req.document_id,
+        "signer_id": sign_req.signer_id,
+        "status": sign_req.status,
+        "by": actor,
+    }
+    append_event(db, "sign_request.deleted", metadata)
+    db.delete(sign_req)
+    return metadata
+
+
+def _purge_letter(db: Session, letter: LetterRequest, actor: str) -> dict:
+    """Hapus permohonan surat; log email tetap ada tanpa tautan surat."""
+    db.execute(
+        update(EmailLog)
+        .where(EmailLog.letter_id == letter.id)
+        .values(letter_id=None)
+    )
+    metadata = {
+        "letter_id": letter.id,
+        "request_no": letter.request_no,
+        "letter_no": letter.letter_no,
+        "status": letter.status,
+        "applicant_name": letter.applicant_name,
+        "by": actor,
+    }
+    append_event(db, "letter.deleted", metadata)
+    db.delete(letter)
+    return metadata
+
+
+def _request_allowed(request: Request, db: Session, sign_req: SignRequest) -> bool:
+    user = getattr(request.state, "user", None)
+    if user is None:
+        return True
+    doc = db.get(Document, sign_req.document_id) if sign_req.document_id else None
+    if doc is None:
+        return scope_mod.is_global(user)
+    return scope_mod.can_access_document(db, user, doc)
+
+
+def _clean_ids(values) -> list[str]:
+    return [item.strip() for item in dict.fromkeys(values) if item.strip()]
 
 
 def _doc_anchor(url: str) -> str:
@@ -806,38 +887,65 @@ def document_delete(
         )
 
     settings = get_settings()
-    metadata = {
-        "document_id": doc.id,
-        "short_id": doc.short_id,
-        "filename": doc.filename,
-        "source_hash": doc.source_hash,
-        "final_hash": doc.final_hash,
-        "status": doc.status,
-    }
-    append_event(db, "document.deleted", metadata)
-
     config = get_drive_config(db)
-    drive_delete_file(config, doc.drive_original_id or "")
-    drive_delete_file(config, doc.drive_signed_id or "")
-
+    metadata = _purge_document(db, doc, config)
     doc_id = doc.id
-    tokens = (
-        db.execute(
-            select(VerificationToken).where(
-                VerificationToken.document_id == doc_id
-            )
-        )
-        .scalars()
-        .all()
-    )
-    for token in tokens:
-        db.delete(token)
-
-    db.delete(doc)
     db.commit()
 
     shutil.rmtree(settings.documents_dir / doc_id, ignore_errors=True)
     return _redirect(target, f"Dokumen {metadata['short_id']} dihapus.")
+
+
+@router.post("/documents/delete")
+def documents_bulk_delete(
+    request: Request,
+    ids: list[str] = Form(default=[]),
+    next: str = Form(default=""),
+    db: Session = Depends(get_db),
+    _admin=Depends(require_permission("documents")),
+    _csrf: None = Depends(require_csrf),
+):
+    target = _safe_next(next, "/admin/documents")
+    user = getattr(request.state, "user", None)
+    config = get_drive_config(db)
+    deleted: list[str] = []
+    purged_ids: list[str] = []
+    skipped = 0
+    for document_id in _clean_ids(ids):
+        doc = db.get(Document, document_id)
+        if doc is None or (
+            user is not None
+            and not scope_mod.can_access_document(db, user, doc)
+        ):
+            skipped += 1
+            continue
+        linked_letter = db.execute(
+            select(LetterRequest)
+            .where(LetterRequest.document_id == doc.id)
+            .limit(1)
+        ).scalar_one_or_none()
+        if linked_letter is not None:
+            skipped += 1
+            continue
+        deleted.append(doc.short_id)
+        purged_ids.append(doc.id)
+        _purge_document(db, doc, config)
+
+    if not deleted:
+        return _redirect(target, "Tidak ada dokumen yang dapat dihapus.", "err")
+
+    db.commit()
+    settings = get_settings()
+    for doc_id in purged_ids:
+        shutil.rmtree(settings.documents_dir / doc_id, ignore_errors=True)
+
+    message = f"{len(deleted)} dokumen dihapus."
+    if skipped:
+        message += (
+            f" {skipped} dilewati (tidak ditemukan, di luar akses,"
+            " atau terhubung ke permohonan surat)."
+        )
+    return _redirect(target, message, "warn" if skipped else "ok")
 
 
 @router.get("/documents/{document_id}/file")
@@ -1234,6 +1342,59 @@ def requests_page(
     )
 
 
+@router.post("/requests/{request_id}/delete")
+def request_delete(
+    request: Request,
+    request_id: str,
+    next: str = Form(default=""),
+    db: Session = Depends(get_db),
+    admin=Depends(require_permission("requests")),
+    _csrf: None = Depends(require_csrf),
+):
+    target = _safe_next(next, "/admin/requests")
+    sign_req = db.get(SignRequest, request_id)
+    if sign_req is None:
+        return _redirect(target, "Permintaan tidak ditemukan.", "err")
+    if not _request_allowed(request, db, sign_req):
+        return _redirect(
+            target, "Anda tidak memiliki akses ke permintaan ini.", "err"
+        )
+    _purge_sign_request(db, sign_req, admin.name)
+    db.commit()
+    return _redirect(target, "Permintaan tanda tangan dihapus.")
+
+
+@router.post("/requests/delete")
+def requests_bulk_delete(
+    request: Request,
+    ids: list[str] = Form(default=[]),
+    next: str = Form(default=""),
+    db: Session = Depends(get_db),
+    admin=Depends(require_permission("requests")),
+    _csrf: None = Depends(require_csrf),
+):
+    target = _safe_next(next, "/admin/requests")
+    deleted = 0
+    skipped = 0
+    for request_id in _clean_ids(ids):
+        sign_req = db.get(SignRequest, request_id)
+        if sign_req is None or not _request_allowed(request, db, sign_req):
+            skipped += 1
+            continue
+        _purge_sign_request(db, sign_req, admin.name)
+        deleted += 1
+
+    if not deleted:
+        return _redirect(
+            target, "Tidak ada permintaan yang dapat dihapus.", "err"
+        )
+    db.commit()
+    message = f"{deleted} permintaan tanda tangan dihapus."
+    if skipped:
+        message += f" {skipped} dilewati (tidak ditemukan atau di luar akses)."
+    return _redirect(target, message, "warn" if skipped else "ok")
+
+
 @router.post("/requests/{request_id}/consent")
 def requests_consent(
     request: Request,
@@ -1352,6 +1513,69 @@ def audit_page(
             pagination=pagination,
         ),
     )
+
+
+@router.post("/audit/{event_id}/delete")
+def audit_delete(
+    request: Request,
+    event_id: int,
+    db: Session = Depends(get_db),
+    admin=Depends(require_permission("audit")),
+    _csrf: None = Depends(require_csrf),
+):
+    return _audit_purge(request, db, [str(event_id)], admin)
+
+
+@router.post("/audit/delete")
+def audit_bulk_delete(
+    request: Request,
+    ids: list[str] = Form(default=[]),
+    db: Session = Depends(get_db),
+    admin=Depends(require_permission("audit")),
+    _csrf: None = Depends(require_csrf),
+):
+    return _audit_purge(request, db, ids, admin)
+
+
+def _audit_purge(request: Request, db: Session, ids: list[str], admin):
+    removed, skipped = [], 0
+    for raw in _clean_ids(ids):
+        try:
+            event_id = int(raw)
+        except ValueError:
+            skipped += 1
+            continue
+        event = db.get(AuditEvent, event_id)
+        if event is None:
+            skipped += 1
+            continue
+        removed.append({"id": event.id, "event_type": event.event_type})
+        db.delete(event)
+
+    if not removed:
+        return _redirect(
+            "/admin/audit", "Tidak ada event audit yang dapat dihapus.", "err"
+        )
+
+    db.flush()
+    remaining = rebuild_chain(db)
+    append_event(
+        db,
+        "audit.purged",
+        {
+            "removed": removed,
+            "remaining_events": remaining,
+            "by": admin.name,
+        },
+    )
+    db.commit()
+    message = (
+        f"{len(removed)} event audit dihapus dan rantai hash dihitung ulang"
+        f" ({remaining} event tersisa)."
+    )
+    if skipped:
+        message += f" {skipped} dilewati."
+    return _redirect("/admin/audit", message, "warn" if skipped else "ok")
 
 
 @router.get("/verify", response_class=HTMLResponse)
@@ -2057,6 +2281,61 @@ def letters_page(
             pagination=pagination,
         ),
     )
+
+
+@router.post("/letters/{letter_id}/delete")
+def letter_delete(
+    request: Request,
+    letter_id: str,
+    next: str = Form(default=""),
+    db: Session = Depends(get_db),
+    admin=Depends(require_permission("letters")),
+    _csrf: None = Depends(require_csrf),
+):
+    target = _safe_next(next, "/admin/letters")
+    letter = db.get(LetterRequest, letter_id)
+    if letter is None:
+        return _redirect(target, "Permintaan tidak ditemukan.", "err")
+    _denied = _deny_letter(request, letter)
+    if _denied is not None:
+        return _denied
+    _purge_letter(db, letter, admin.name)
+    db.commit()
+    return _redirect(target, "Permintaan surat dihapus.")
+
+
+@router.post("/letters/delete")
+def letters_bulk_delete(
+    request: Request,
+    ids: list[str] = Form(default=[]),
+    next: str = Form(default=""),
+    db: Session = Depends(get_db),
+    admin=Depends(require_permission("letters")),
+    _csrf: None = Depends(require_csrf),
+):
+    target = _safe_next(next, "/admin/letters")
+    user = getattr(request.state, "user", None)
+    deleted = 0
+    skipped = 0
+    for letter_id in _clean_ids(ids):
+        letter = db.get(LetterRequest, letter_id)
+        if letter is None or (
+            user is not None and not scope_mod.can_access_letter(user, letter)
+        ):
+            skipped += 1
+            continue
+        _purge_letter(db, letter, admin.name)
+        deleted += 1
+
+    if not deleted:
+        return _redirect(
+            target, "Tidak ada permintaan surat yang dapat dihapus.", "err"
+        )
+    db.commit()
+    message = f"{deleted} permintaan surat dihapus."
+    if skipped:
+        message += f" {skipped} dilewati (tidak ditemukan atau di luar akses)."
+    return _redirect(target, message, "warn" if skipped else "ok")
 
 
 @router.get("/letters/{letter_id}", response_class=HTMLResponse)
@@ -3047,6 +3326,71 @@ def email_page(
             logs=logs,
         ),
     )
+
+
+@router.post("/email/logs/{log_id}/delete")
+def email_log_delete(
+    log_id: str,
+    db: Session = Depends(get_db),
+    admin=Depends(require_permission("email")),
+    _csrf: None = Depends(require_csrf),
+):
+    log = db.get(EmailLog, log_id)
+    if log is None:
+        return _redirect("/admin/email", "Log email tidak ditemukan.", "err")
+    append_event(
+        db,
+        "email.log_deleted",
+        {
+            "log_id": log.id,
+            "recipient": log.recipient,
+            "subject": log.subject,
+            "status": log.status,
+            "by": admin.name,
+        },
+    )
+    db.delete(log)
+    db.commit()
+    return _redirect("/admin/email", "Log pengiriman email dihapus.")
+
+
+@router.post("/email/logs/delete")
+def email_logs_bulk_delete(
+    ids: list[str] = Form(default=[]),
+    db: Session = Depends(get_db),
+    admin=Depends(require_permission("email")),
+    _csrf: None = Depends(require_csrf),
+):
+    removed: list[dict] = []
+    skipped = 0
+    for log_id in _clean_ids(ids):
+        log = db.get(EmailLog, log_id)
+        if log is None:
+            skipped += 1
+            continue
+        removed.append(
+            {
+                "log_id": log.id,
+                "recipient": log.recipient,
+                "status": log.status,
+            }
+        )
+        db.delete(log)
+
+    if not removed:
+        return _redirect(
+            "/admin/email", "Tidak ada log email yang dapat dihapus.", "err"
+        )
+    append_event(
+        db,
+        "email.log_deleted",
+        {"removed": removed, "count": len(removed), "by": admin.name},
+    )
+    db.commit()
+    message = f"{len(removed)} log pengiriman email dihapus."
+    if skipped:
+        message += f" {skipped} dilewati."
+    return _redirect("/admin/email", message, "warn" if skipped else "ok")
 
 
 @router.post("/email/save")

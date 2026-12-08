@@ -54,6 +54,11 @@
   </div>
 </div>
 
+<form id="letters-bulk-form" method="post" action="/admin/letters/delete"
+      onsubmit="const n = document.querySelectorAll('.letters-row-check:checked').length; if (!n) { alert('Pilih minimal satu permintaan surat terlebih dahulu.'); return false; } return confirm('Hapus ' + n + ' permintaan surat terpilih?');">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+</form>
+
 <div class="card">
   <div class="card-header">
     <form method="get" action="/admin/letters" class="row g-3 align-items-end">
@@ -75,17 +80,33 @@
         {% if q or status %}<a class="btn btn-outline-secondary" href="/admin/letters">Reset</a>{% endif %}
       </div>
     </form>
+    {% if letters %}
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3">
+      <div class="form-check mb-0">
+        <input class="form-check-input" type="checkbox" id="letters-select-all"
+               onchange="document.querySelectorAll('.letters-row-check').forEach((cb) => { cb.checked = this.checked; });">
+        <label class="form-check-label small" for="letters-select-all">Pilih semua di halaman ini</label>
+      </div>
+      <button class="btn btn-sm btn-outline-danger" type="submit" form="letters-bulk-form">
+        <i class="bx bx-trash me-1"></i>Hapus terpilih
+      </button>
+    </div>
+    {% endif %}
   </div>
 
   {% if letters %}
   <div class="table-responsive">
     <table class="table table-hover mb-0">
       <thead>
-        <tr><th>Nomor</th><th>Pemohon</th><th>Layanan</th><th>Program Studi</th><th>Status</th><th>Diajukan</th><th class="text-end">Aksi</th></tr>
+        <tr><th style="width: 32px;"></th><th>Nomor</th><th>Pemohon</th><th>Layanan</th><th>Program Studi</th><th>Status</th><th>Diajukan</th><th class="text-end">Aksi</th></tr>
       </thead>
       <tbody>
         {% for letter in letters %}
         <tr>
+          <td>
+            <input class="form-check-input letters-row-check" type="checkbox" form="letters-bulk-form"
+                   name="ids" value="{{ letter.id }}" aria-label="Pilih permintaan {{ letter.request_no }}">
+          </td>
           <td class="nowrap">
             <a class="mono doc-link" href="/admin/letters/{{ letter.id }}">{{ letter.request_no }}</a>
             {% if letter.letter_no %}<div class="small text-muted mono">{{ letter.letter_no }}</div>{% endif %}
@@ -103,8 +124,16 @@
           <td class="small">{{ letter.program_name or '—' }}</td>
           <td><span class="badge bg-label-{{ badge_class(letter.status) }}">{{ letter_status_label(letter.status) }}</span></td>
           <td class="small text-muted text-nowrap">{{ letter.submitted_at | tanggal }}</td>
-          <td class="text-end">
+          <td class="text-end table-actions text-nowrap">
             <a class="btn btn-sm btn-outline-primary" href="/admin/letters/{{ letter.id }}">Buka</a>
+            <form method="post" action="/admin/letters/{{ letter.id }}/delete" class="inline-form"
+                  onsubmit="return confirm('Hapus permintaan surat {{ letter.request_no }}? Dokumen PDF terkait tetap tersimpan.')">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="next" value="/admin/letters">
+              <button class="btn btn-sm btn-outline-danger" type="submit" title="Hapus permintaan">
+                <i class="bx bx-trash"></i>
+              </button>
+            </form>
           </td>
         </tr>
         {% endfor %}
