@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+from contextvars import ContextVar, Token
 from uuid import uuid4
 
 from sqlalchemy import event, select
@@ -15,6 +16,22 @@ from .models import AuditEvent
 # request bersamaan memakai prev_hash yang sama dan rantai jadi bercabang.
 _WRITE_LOCK = threading.RLock()
 _LOCK_FLAG = "audit_write_lock"
+
+# Username pelaku aktif; diisi middleware agar setiap event otomatis mencatat
+# "siapa" tanpa perlu mengoper parameter ke seluruh pemanggil append_event.
+_ACTOR: ContextVar[str | None] = ContextVar("tte_audit_actor", default=None)
+
+
+def set_actor(username: str | None) -> Token:
+    return _ACTOR.set(username)
+
+
+def reset_actor(token: Token) -> None:
+    _ACTOR.reset(token)
+
+
+def current_actor() -> str | None:
+    return _ACTOR.get()
 
 
 def _release_write_lock(session: Session, transaction) -> None:
@@ -61,6 +78,9 @@ def canonical_json(payload: dict) -> str:
 
 def append_event(db: Session, event_type: str, payload: dict) -> AuditEvent:
     hold_write_lock(db)
+    actor = _ACTOR.get()
+    if actor and "by" not in payload:
+        payload = {**payload, "by": actor}
     last = db.execute(
         select(AuditEvent).order_by(AuditEvent.id.desc()).limit(1)
     ).scalar_one_or_none()

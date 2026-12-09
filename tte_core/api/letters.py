@@ -16,6 +16,7 @@ from ..audit import append_event
 from ..branding import load_branding
 from ..config import get_settings
 from ..db import get_db
+from ..request_meta import client_ip, user_agent
 from ..letter_fields import fields_for, validate_values
 from ..models import (
     Document,
@@ -448,6 +449,8 @@ async def request_submit(
             "nim": letter.nim,
             "applicant_type": letter.applicant_type,
             "letter_type": letter.letter_type,
+            "ip": client_ip(request),
+            "user_agent": user_agent(request),
         },
     )
     db.commit()

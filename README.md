@@ -335,6 +335,14 @@ Fitur:
 - Buat permintaan tanda tangan, catat consent, lalu tanda tangani dari UI.
 - Audit log ber-hash-chain: lihat payload, periksa integritas rantai, dan tekan
   **Perbaiki rantai** bila rantai terputus (mencatat event `audit.rechained`).
+- Aktivitas pengguna ikut terekam, bukan hanya persuratan: `user.login` (berhasil),
+  `auth.login_failed` (alasan `unknown_user` / `inactive_user` / `bad_password`),
+  `auth.login_blocked` (kena rate-limit), `auth.logout`, `auth.access_denied`
+  (akses fitur/halaman tanpa hak), serta `user.created`, `user.updated`,
+  `user.deleted`, `user.status_changed`, `user.role_changed`,
+  `user.password_reset`. Setiap event menyertakan `ip` (dari `X-Forwarded-For`)
+  dan `user_agent`; payload lain otomatis mendapat `by` berisi username pelaku
+  dari sesi aktif.
 - Penulisan event audit diserialisasi di proses aplikasi, sehingga dua aksi yang
   tercatat bersamaan tetap menghasilkan rantai linear. Jalankan aplikasi dengan
   satu worker uvicorn agar rantai tidak ditulis oleh beberapa proses sekaligus.

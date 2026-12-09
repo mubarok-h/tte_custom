@@ -8,7 +8,8 @@ from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from .admin_auth import is_authenticated
+from .admin_auth import ADMIN_COOKIE, decode_session, is_authenticated
+from .audit import reset_actor, set_actor
 from .config import get_settings
 from .db import init_db
 
@@ -69,6 +70,16 @@ def create_app() -> FastAPI:
     from .api.branding import router as branding_router
 
     app.include_router(branding_router)
+
+    @app.middleware("http")
+    async def audit_actor(request, call_next):
+        """Tandai pelaku request agar setiap event audit mencatat ``by``."""
+        session = decode_session(request.cookies.get(ADMIN_COOKIE), settings)
+        token = set_actor(session.get("usr") if session else None)
+        try:
+            return await call_next(request)
+        finally:
+            reset_actor(token)
 
     @app.middleware("http")
     async def protect_api_docs(request, call_next):

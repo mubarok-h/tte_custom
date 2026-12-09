@@ -107,6 +107,7 @@ from ..drive import (
     test_connection as drive_test_connection,
 )
 from ..pki import PkiError
+from ..request_meta import client_ip, user_agent
 from ..signer_certs import (
     delete_signer_certificate,
     issue_signer_certificate,
@@ -135,6 +136,7 @@ DOC_STATUSES = ("uploaded", "signed", "archived")
 REQUEST_STATUSES = ("pending", "consented", "signed", "cancelled")
 
 _FAILED_LOGINS: dict[str, list[float]] = {}
+_BLOCKED_LOGGED: dict[str, float] = {}
 _MAX_FAILURES = 8
 _FAILURE_WINDOW = 600.0
 
@@ -432,10 +434,7 @@ def _paginate(request: Request, *, page: int, total: int) -> dict:
 
 
 def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    return client_ip(request)
 
 
 def _login_blocked(ip: str) -> bool:
@@ -447,6 +446,16 @@ def _login_blocked(ip: str) -> bool:
 
 def _record_login_failure(ip: str) -> None:
     _FAILED_LOGINS.setdefault(ip, []).append(time.monotonic())
+
+
+def _blocked_attempt_should_log(ip: str) -> bool:
+    """Batasi satu catatan audit per IP per jendela pemblokiran."""
+    now = time.monotonic()
+    last = _BLOCKED_LOGGED.get(ip)
+    if last is not None and now - last < _FAILURE_WINDOW:
+        return False
+    _BLOCKED_LOGGED[ip] = now
+    return True
 
 
 @router.get("/login", response_class=HTMLResponse)
@@ -508,6 +517,17 @@ def login_submit(
         )
 
     if _login_blocked(ip):
+        if _blocked_attempt_should_log(ip):
+            append_event(
+                db,
+                "auth.login_blocked",
+                {
+                    "username": username.strip().lower()[:64],
+                    "ip": ip,
+                    "user_agent": user_agent(request),
+                },
+            )
+            db.commit()
         return failed(
             "Terlalu banyak percobaan gagal. Coba lagi beberapa menit lagi.",
             status_code=429,
@@ -516,12 +536,27 @@ def login_submit(
     user = db.execute(
         select(User).where(User.username == username.strip().lower())
     ).scalar_one_or_none()
-    if (
-        user is None
-        or not user.is_active
-        or not verify_password(password, user.password_hash)
-    ):
+    if user is None:
+        reason = "unknown_user"
+    elif not user.is_active:
+        reason = "inactive_user"
+    elif not verify_password(password, user.password_hash):
+        reason = "bad_password"
+    else:
+        reason = ""
+    if reason:
         _record_login_failure(ip)
+        append_event(
+            db,
+            "auth.login_failed",
+            {
+                "username": username.strip().lower()[:64],
+                "reason": reason,
+                "ip": ip,
+                "user_agent": user_agent(request),
+            },
+        )
+        db.commit()
         return failed("Username atau password salah.")
 
     _FAILED_LOGINS.pop(ip, None)
@@ -529,7 +564,12 @@ def login_submit(
     append_event(
         db,
         "user.login",
-        {"user_id": user.id, "username": user.username},
+        {
+            "user_id": user.id,
+            "username": user.username,
+            "ip": ip,
+            "user_agent": user_agent(request),
+        },
     )
     db.commit()
     response = RedirectResponse(target, status_code=303)
@@ -549,7 +589,18 @@ def login_submit(
 
 
 @router.post("/logout")
-def logout(_admin: str = Depends(require_admin), _csrf: None = Depends(require_csrf)):
+def logout(
+    request: Request,
+    db: Session = Depends(get_db),
+    admin=Depends(require_admin),
+    _csrf: None = Depends(require_csrf),
+):
+    append_event(
+        db,
+        "auth.logout",
+        {"user_id": admin.id, "username": admin.username, "ip": _client_ip(request)},
+    )
+    db.commit()
     response = RedirectResponse("/admin/login", status_code=303)
     response.delete_cookie(ADMIN_COOKIE, path="/")
     return response
@@ -1780,6 +1831,7 @@ def users_create(
             "user_id": user.id,
             "username": user.username,
             "role": user.role,
+            "ip": _client_ip(request),
         },
     )
     db.commit()
@@ -1843,7 +1895,12 @@ def users_edit(
     append_event(
         db,
         "user.updated",
-        {"user_id": user.id, "username": user.username, "role": user.role},
+        {
+            "user_id": user.id,
+            "username": user.username,
+            "role": user.role,
+            "ip": _client_ip(request),
+        },
     )
     db.commit()
     return _redirect("/admin/users", f"Data {user.username} diperbarui.")
@@ -1883,7 +1940,7 @@ def users_delete(
     append_event(
         db,
         "user.deleted",
-        {"user_id": user.id, "username": user.username},
+        {"user_id": user.id, "username": user.username, "ip": _client_ip(request)},
     )
     db.delete(user)
     db.commit()
@@ -1912,7 +1969,12 @@ def users_toggle_status(
     append_event(
         db,
         "user.status_changed",
-        {"user_id": user.id, "is_active": user.is_active},
+        {
+            "user_id": user.id,
+            "username": user.username,
+            "is_active": user.is_active,
+            "ip": _client_ip(request),
+        },
     )
     db.commit()
     label = "diaktifkan" if user.is_active else "dinonaktifkan"
@@ -1938,7 +2000,13 @@ def users_reset_password(
         return _redirect("/admin/users", "Password minimal 8 karakter.", "err")
     user.password_hash = hash_password(password)
     append_event(
-        db, "user.password_reset", {"user_id": user.id, "username": user.username}
+        db,
+        "user.password_reset",
+        {
+            "user_id": user.id,
+            "username": user.username,
+            "ip": _client_ip(request),
+        },
     )
     db.commit()
     return _redirect("/admin/users", f"Password {user.username} diperbarui.")
@@ -1973,7 +2041,7 @@ def users_change_role(
     append_event(
         db,
         "user.role_changed",
-        {"user_id": user.id, "role": user.role},
+        {"user_id": user.id, "username": user.username, "role": user.role, "ip": _client_ip(request)},
     )
     db.commit()
     return _redirect("/admin/users", f"Role {user.username} diperbarui.")

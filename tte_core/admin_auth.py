@@ -19,9 +19,11 @@ from urllib.parse import quote
 from fastapi import Depends, Form, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
+from .audit import append_event
 from .config import Settings, get_settings
 from .db import get_db
 from .models import RolePermission, User
+from .request_meta import client_ip
 
 ADMIN_COOKIE = "tte_admin_session"
 _CSRF_CONTEXT = b"tte-admin-csrf-v1"
@@ -189,9 +191,11 @@ def require_permission(feature: str):
 
     def dependency(
         request: Request,
+        db: Session = Depends(get_db),
         user: AdminIdentity = Depends(require_admin),
     ) -> AdminIdentity:
         if not user.can(feature):
+            _log_access_denied(db, request, user, feature)
             label = dict(FEATURES).get(feature, feature)
             message = quote(f"Anda tidak memiliki akses ke {label}.")
             raise HTTPException(
@@ -203,6 +207,29 @@ def require_permission(feature: str):
         return user
 
     return dependency
+
+
+def _log_access_denied(
+    db: Session, request: Request, user: AdminIdentity, feature: str
+) -> None:
+    """Catat percobaan akses fitur tanpa hak (jejak keamanan)."""
+    try:
+        append_event(
+            db,
+            "auth.access_denied",
+            {
+                "user_id": user.id,
+                "username": user.username,
+                "role": user.role,
+                "feature": feature,
+                "path": request.url.path,
+                "method": request.method,
+                "ip": client_ip(request),
+            },
+        )
+        db.commit()
+    except Exception:  # audit tidak boleh menggagalkan penolakan akses
+        db.rollback()
 
 
 def require_admin(
@@ -236,11 +263,15 @@ def require_admin(
     return identity
 
 
-def require_superuser(request: Request) -> AdminIdentity:
+def require_superuser(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> AdminIdentity:
     user = getattr(request.state, "user", None)
     if user is None:
         raise _login_redirect(request)
     if user.role != "admin":
+        _log_access_denied(db, request, user, "superuser")
         raise HTTPException(
             status_code=403,
             detail="Halaman ini hanya dapat diakses Administrator.",
